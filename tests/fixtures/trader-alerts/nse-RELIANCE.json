@@ -1,0 +1,20 @@
+{
+  "metadata": {
+    "symbol": "RELIANCE",
+    "lastUpdateTime": "21-OCT-2026 15:30:00"
+  },
+  "priceInfo": {
+    "lastPrice": 2500.0,
+    "previousClose": 2487.1,
+    "open": 2495.0,
+    "close": 2500.0,
+    "dayHigh": 2512.0,
+    "dayLow": 2480.0,
+    "pricebandupper": 2625.0,
+    "pricebandlower": 2375.0,
+    "intraDayHighLow": {
+      "max": 2512.0,
+      "min": 2480.0
+    }
+  }
+}

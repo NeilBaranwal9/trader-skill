@@ -1,0 +1,6 @@
+{
+  "data": [
+    {"symbol": "TITAN", "date": "12-Oct-2026", "acquirer": "Tata Sons Private Limited", "shares": "4500000", "value": "15300000000", "personCategory": "Promoters", "note": "Creeping acquisition crossing the 5% incremental threshold"},
+    {"symbol": "TATAPOWER", "date": "29-Sep-2026", "acquirer": "Tata Sons Private Limited", "shares": "8000000", "value": "2800000000", "personCategory": "Promoters", "note": "Regulation 29(1) disclosure of promoter share acquisition"}
+  ]
+}

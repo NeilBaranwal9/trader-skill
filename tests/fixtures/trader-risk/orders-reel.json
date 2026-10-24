@@ -1,0 +1,11 @@
+{
+  "created_by": "trader-budget",
+  "status": "proposed",
+  "orders": [
+    {"symbol": "RELIANCE", "exchange": "NSE", "side": "buy", "qty": "50", "product": "CNC", "type": "market", "time_in_force": "day"},
+    {"symbol": "TCS", "exchange": "NSE", "side": "buy", "qty": "29", "product": "CNC", "type": "market", "time_in_force": "day"},
+    {"symbol": "HDFCBANK", "exchange": "NSE", "side": "buy", "qty": "49", "product": "CNC", "type": "market", "time_in_force": "day"},
+    {"symbol": "ICICIBANK", "exchange": "NSE", "side": "buy", "qty": "62", "product": "CNC", "type": "market", "time_in_force": "day"},
+    {"symbol": "INFY", "exchange": "NSE", "side": "buy", "qty": "31", "product": "CNC", "type": "market", "time_in_force": "day"}
+  ]
+}

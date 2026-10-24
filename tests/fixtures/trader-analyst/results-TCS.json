@@ -1,0 +1,70 @@
+{
+  "data": [
+    {
+      "series": "EQ",
+      "symbol": "TCS",
+      "opm": "26.5",
+      "companyName": "Tata Consultancy Services Limited",
+      "eps": "33.10",
+      "revenue": "64200.00",
+      "bsPeriod": "Sep 2026",
+      "audited": "U",
+      "netProfit": "12100.00"
+    },
+    {
+      "series": "EQ",
+      "symbol": "TCS",
+      "opm": "26.2",
+      "companyName": "Tata Consultancy Services Limited",
+      "eps": "32.80",
+      "revenue": "63600.00",
+      "bsPeriod": "Jun 2026",
+      "audited": "U",
+      "netProfit": "12000.00"
+    },
+    {
+      "series": "EQ",
+      "symbol": "TCS",
+      "opm": "26.0",
+      "companyName": "Tata Consultancy Services Limited",
+      "eps": "33.60",
+      "revenue": "63400.00",
+      "bsPeriod": "Mar 2026",
+      "audited": "A",
+      "netProfit": "12300.00"
+    },
+    {
+      "series": "EQ",
+      "symbol": "TCS",
+      "opm": "25.8",
+      "companyName": "Tata Consultancy Services Limited",
+      "eps": "32.60",
+      "revenue": "61600.00",
+      "bsPeriod": "Dec 2025",
+      "audited": "U",
+      "netProfit": "11900.00"
+    },
+    {
+      "series": "EQ",
+      "symbol": "TCS",
+      "opm": "25.5",
+      "companyName": "Tata Consultancy Services Limited",
+      "eps": "32.00",
+      "revenue": "59600.00",
+      "bsPeriod": "Sep 2025",
+      "audited": "U",
+      "netProfit": "11700.00"
+    },
+    {
+      "series": "EQ",
+      "symbol": "TCS",
+      "opm": "24.8",
+      "companyName": "Tata Consultancy Services Limited",
+      "eps": "30.10",
+      "revenue": "58200.00",
+      "bsPeriod": "Jun 2025",
+      "audited": "U",
+      "netProfit": "11000.00"
+    }
+  ]
+}

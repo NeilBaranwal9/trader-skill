@@ -1,0 +1,77 @@
+{
+  "cash": 50000.0,
+  "positions": [
+    {
+      "ticker": "RELIANCE",
+      "shares": 20,
+      "lots": [
+        {
+          "id": "RELIANCE-1",
+          "date": "2026-10-21",
+          "shares": 20,
+          "cost": 49000.0
+        }
+      ]
+    },
+    {
+      "ticker": "TCS",
+      "shares": 27,
+      "lots": [
+        {
+          "id": "TCS-1",
+          "date": "2025-06-10",
+          "shares": 20,
+          "cost": 70000.0
+        },
+        {
+          "id": "TCS-2",
+          "date": "2026-04-15",
+          "shares": 7,
+          "cost": 28350.0
+        }
+      ]
+    },
+    {
+      "ticker": "ICICIBANK",
+      "shares": 50,
+      "lots": [
+        {
+          "id": "ICICIBANK-1",
+          "date": "2026-01-05",
+          "shares": 30,
+          "cost": 30000.0
+        },
+        {
+          "id": "ICICIBANK-2",
+          "date": "2026-07-10",
+          "shares": 20,
+          "cost": 23000.0
+        }
+      ]
+    },
+    {
+      "ticker": "HDFCBANK",
+      "shares": 60,
+      "lots": [
+        {
+          "id": "HDFCBANK-1",
+          "date": "2026-09-01",
+          "shares": 60,
+          "cost": 114000.0
+        }
+      ]
+    },
+    {
+      "ticker": "INFY",
+      "shares": 10,
+      "lots": [
+        {
+          "id": "INFY-1",
+          "date": "2024-11-15",
+          "shares": 10,
+          "cost": 20000.0
+        }
+      ]
+    }
+  ]
+}

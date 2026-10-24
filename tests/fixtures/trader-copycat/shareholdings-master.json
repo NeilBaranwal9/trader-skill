@@ -1,0 +1,15 @@
+{
+  "data": [
+    {"symbol": "RELIANCE", "shName": "Reliance Industries Limited", "shpDate": "30-Sep-2026", "catName": "Promoters", "pcTxh": 50.29},
+    {"symbol": "RELIANCE", "shName": "Reliance Industries Limited", "shpDate": "30-Sep-2026", "catName": "Foreign Portfolio Investors", "pcTxh": 22.10},
+    {"symbol": "RELIANCE", "shName": "Reliance Industries Limited", "shpDate": "30-Sep-2026", "catName": "Mutual Funds", "pcTxh": 8.50},
+    {"symbol": "RELIANCE", "shName": "Reliance Industries Limited", "shpDate": "30-Sep-2026", "catName": "Insurance Companies (incl. LIC)", "pcTxh": 6.00},
+    {"symbol": "RELIANCE", "shName": "Reliance Industries Limited", "shpDate": "30-Sep-2026", "catName": "Financial Institutions/ Banks", "pcTxh": 1.52},
+    {"symbol": "RELIANCE", "shName": "Reliance Industries Limited", "shpDate": "30-Sep-2026", "catName": "Non-Promoter Non-Institutional Shareholders", "pcTxh": 11.59},
+    {"symbol": "TCS", "shName": "Tata Consultancy Services Limited", "shpDate": "30-Sep-2026", "catName": "Promoters", "pcTxh": 71.80},
+    {"symbol": "TCS", "shName": "Tata Consultancy Services Limited", "shpDate": "30-Sep-2026", "catName": "Foreign Portfolio Investors", "pcTxh": 12.40},
+    {"symbol": "TCS", "shName": "Tata Consultancy Services Limited", "shpDate": "30-Sep-2026", "catName": "Mutual Funds", "pcTxh": 5.10},
+    {"symbol": "TCS", "shName": "Tata Consultancy Services Limited", "shpDate": "30-Sep-2026", "catName": "Insurance Companies (incl. LIC)", "pcTxh": 2.70},
+    {"symbol": "TCS", "shName": "Tata Consultancy Services Limited", "shpDate": "30-Sep-2026", "catName": "Non-Promoter Non-Institutional Shareholders", "pcTxh": 8.00}
+  ]
+}

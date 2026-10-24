@@ -1,0 +1,34 @@
+{
+  "data": [
+    {
+      "seq": "1",
+      "attchmntFile": "https://nsearchives.nseindia.com/corporate/RELIANCE-20261021-1.pdf",
+      "bd": "21-Oct-2026",
+      "id": "RELIANCE-20261021-1",
+      "sm": "RELIANCE",
+      "newseSubject": "Financial Result",
+      "attchmntText": "Outcome of the board meeting held on October 21, 2026: approved the standalone and consolidated unaudited results for the quarter ended September 30, 2026.",
+      "sm_name": "Reliance Industries Limited"
+    },
+    {
+      "seq": "2",
+      "attchmntFile": "https://nsearchives.nseindia.com/corporate/RELIANCE-20261020-2.pdf",
+      "bd": "20-Oct-2026",
+      "id": "RELIANCE-20261020-2",
+      "sm": "RELIANCE",
+      "newseSubject": "Dividend",
+      "attchmntText": "Intimation of record date for the payment of interim dividend of Rs 10 per equity share.",
+      "sm_name": "Reliance Industries Limited"
+    },
+    {
+      "seq": "3",
+      "attchmntFile": "https://nsearchives.nseindia.com/corporate/RELIANCE-20261016-3.pdf",
+      "bd": "16-Oct-2026",
+      "id": "RELIANCE-20261016-3",
+      "sm": "RELIANCE",
+      "newseSubject": "Credit Rating",
+      "attchmntText": "Rating action on the non-convertible debentures of the company: reaffirmed at AA+ with stable outlook.",
+      "sm_name": "Reliance Industries Limited"
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "data": [
+    {
+      "symbol": "HDFCBANK",
+      "series": "EQ",
+      "audited": "U",
+      "companyName": "HDFC Bank Limited",
+      "bsPeriod": "Sep 2026",
+      "revenue": "85000.00",
+      "opm": "42.0",
+      "netProfit": "18000.00",
+      "eps": "23.50"
+    },
+    {
+      "symbol": "HDFCBANK",
+      "series": "EQ",
+      "audited": "U",
+      "companyName": "HDFC Bank Limited",
+      "bsPeriod": "Jun 2026",
+      "revenue": "84000.00",
+      "opm": "41.5",
+      "netProfit": "17500.00",
+      "eps": "22.90"
+    },
+    {
+      "symbol": "HDFCBANK",
+      "series": "EQ",
+      "audited": "U",
+      "companyName": "HDFC Bank Limited",
+      "bsPeriod": "Mar 2026",
+      "revenue": "83500.00",
+      "opm": "41.0",
+      "netProfit": "17600.00",
+      "eps": "23.00"
+    },
+    {
+      "symbol": "HDFCBANK",
+      "series": "EQ",
+      "audited": "U",
+      "companyName": "HDFC Bank Limited",
+      "bsPeriod": "Dec 2025",
+      "revenue": "82000.00",
+      "opm": "40.5",
+      "netProfit": "16900.00",
+      "eps": "22.10"
+    },
+    {
+      "symbol": "HDFCBANK",
+      "series": "EQ",
+      "audited": "U",
+      "companyName": "HDFC Bank Limited",
+      "bsPeriod": "Sep 2025",
+      "revenue": "79000.00",
+      "opm": "40.0",
+      "netProfit": "16400.00",
+      "eps": "21.40"
+    },
+    {
+      "symbol": "HDFCBANK",
+      "series": "EQ",
+      "audited": "U",
+      "companyName": "HDFC Bank Limited",
+      "bsPeriod": "Jun 2025",
+      "revenue": "78000.00",
+      "opm": "39.5",
+      "netProfit": "16000.00",
+      "eps": "20.90"
+    }
+  ]
+}

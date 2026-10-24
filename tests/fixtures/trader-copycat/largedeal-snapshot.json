@@ -1,0 +1,14 @@
+{
+  "bulkDealsData": [
+    {"symbol": "RELIANCE", "series": "EQ", "date": "21-Oct-2026", "clientName": "DAMANI SECURITIES AND FINANCE PVT LTD", "isBuyer": true, "isSeller": false, "quantity": 1600, "wap": 2500.00, "value": 4000000.00},
+    {"symbol": "RELIANCE", "series": "EQ", "date": "21-Oct-2026", "clientName": "LIFETIME WEALTH ADVISORS PVT LTD", "isBuyer": false, "isSeller": true, "quantity": 400, "wap": 2500.00, "value": 1000000.00},
+    {"symbol": "ICICIBANK", "series": "EQ", "date": "21-Oct-2026", "clientName": "DAMANI SECURITIES AND FINANCE PVT LTD", "isBuyer": true, "isSeller": false, "quantity": 1000, "wap": 1100.00, "value": 1100000.00},
+    {"symbol": "TCS", "series": "EQ", "date": "21-Oct-2026", "clientName": "ACCELERATE BUY-SIDE LLP", "isBuyer": true, "isSeller": false, "quantity": 200, "wap": 4100.00, "value": 820000.00},
+    {"symbol": "VSTIND", "series": "EQ", "date": "21-Oct-2026", "clientName": "DAMANI SECURITIES AND FINANCE PVT LTD", "isBuyer": false, "isSeller": true, "quantity": 1000, "wap": 350.00, "value": 350000.00}
+  ],
+  "blockDealsData": [
+    {"symbol": "TCS", "series": "EQ", "date": "21-Oct-2026", "clientName": "DAMANI SECURITIES AND FINANCE PVT LTD", "isBuyer": true, "isSeller": false, "quantity": 800, "wap": 4100.00, "value": 3280000.00},
+    {"symbol": "INFY", "series": "EQ", "date": "21-Oct-2026", "clientName": "DAMANI SECURITIES AND FINANCE PVT LTD", "isBuyer": true, "isSeller": false, "quantity": 1000, "wap": 1600.00, "value": 1600000.00},
+    {"symbol": "TITAN", "series": "EQ", "date": "21-Oct-2026", "clientName": "MUKUL MAHESH AGRAWAL", "isBuyer": true, "isSeller": false, "quantity": 500, "wap": 3400.00, "value": 1700000.00}
+  ]
+}

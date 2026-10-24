@@ -1,0 +1,15 @@
+{
+  "metadata": {
+    "symbol": "TCS",
+    "lastUpdateTime": "21-OCT-2026 15:30:00"
+  },
+  "priceInfo": {
+    "lastPrice": 4100.0,
+    "previousClose": 4098.4,
+    "open": 4099.0,
+    "dayHigh": 4120.0,
+    "dayLow": 4080.0,
+    "pricebandupper": 4303.0,
+    "pricebandlower": 3893.0
+  }
+}

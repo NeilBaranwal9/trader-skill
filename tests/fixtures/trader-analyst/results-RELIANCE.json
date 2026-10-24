@@ -1,0 +1,92 @@
+{
+  "data": [
+    {
+      "series": "EQ",
+      "symbol": "RELIANCE",
+      "opm": "18.0",
+      "companyName": "Reliance Industries Limited",
+      "eps": "15.10",
+      "revenue": "254000.00",
+      "bsPeriod": "Sep 2026",
+      "audited": "U",
+      "netProfit": "20500.00"
+    },
+    {
+      "series": "EQ",
+      "symbol": "RELIANCE",
+      "opm": "17.5",
+      "companyName": "Reliance Industries Limited",
+      "eps": "13.70",
+      "revenue": "247300.00",
+      "bsPeriod": "Jun 2026",
+      "audited": "U",
+      "netProfit": "18500.00"
+    },
+    {
+      "series": "EQ",
+      "symbol": "RELIANCE",
+      "opm": "17.8",
+      "companyName": "Reliance Industries Limited",
+      "eps": "14.20",
+      "revenue": "250100.00",
+      "bsPeriod": "Mar 2026",
+      "audited": "A",
+      "netProfit": "19200.00"
+    },
+    {
+      "series": "EQ",
+      "symbol": "RELIANCE",
+      "opm": "17.4",
+      "companyName": "Reliance Industries Limited",
+      "eps": "13.30",
+      "revenue": "242700.00",
+      "bsPeriod": "Dec 2025",
+      "audited": "U",
+      "netProfit": "18000.00"
+    },
+    {
+      "series": "EQ",
+      "symbol": "RELIANCE",
+      "opm": "17.1",
+      "companyName": "Reliance Industries Limited",
+      "eps": "13.00",
+      "revenue": "218000.00",
+      "bsPeriod": "Sep 2025",
+      "audited": "U",
+      "netProfit": "17600.00"
+    },
+    {
+      "series": "EQ",
+      "symbol": "RELIANCE",
+      "opm": "16.9",
+      "companyName": "Reliance Industries Limited",
+      "eps": "12.50",
+      "revenue": "215600.00",
+      "bsPeriod": "Jun 2025",
+      "audited": "U",
+      "netProfit": "16900.00"
+    },
+    {
+      "series": "EQ",
+      "symbol": "RELIANCE",
+      "opm": "16.8",
+      "companyName": "Reliance Industries Limited",
+      "eps": "12.40",
+      "revenue": "213100.00",
+      "bsPeriod": "Mar 2025",
+      "audited": "A",
+      "netProfit": "16800.00"
+    },
+    {
+      "series": "EQ",
+      "symbol": "RELIANCE",
+      "opm": "16.5",
+      "companyName": "Reliance Industries Limited",
+      "eps": "12.00",
+      "revenue": "205000.00",
+      "bsPeriod": "Dec 2024",
+      "audited": "U",
+      "netProfit": "16200.00"
+    }
+  ]
+}

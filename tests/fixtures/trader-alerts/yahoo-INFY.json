@@ -1,0 +1,43 @@
+{
+  "chart": {
+    "result": [
+      {
+        "meta": {
+          "symbol": "INFY.NS",
+          "regularMarketPrice": 1600.0,
+          "previousClose": 1612.5,
+          "regularMarketTime": 1792576800,
+          "regularMarketDayHigh": 1608.0,
+          "regularMarketDayLow": 1594.0,
+          "currency": "INR",
+          "exchangeName": "NSE"
+        },
+        "timestamp": [
+          1792576800
+        ],
+        "indicators": {
+          "quote": [
+            {
+              "open": [
+                1610.0
+              ],
+              "close": [
+                1600.0
+              ],
+              "high": [
+                1608.0
+              ],
+              "low": [
+                1594.0
+              ],
+              "volume": [
+                100000
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "error": null
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "data": [
+    {"symbol": "RELIANCE", "series": "EQ", "date": "20-Oct-2026", "personCategory": "Promoter Group", "personName": "Reliance Ventures Holdings Ltd", "exchangeMode": "Market Purchase", "secAcq": "50000", "secVal": "125000000", "secType": "Equity Shares"},
+    {"symbol": "TCS", "series": "EQ", "date": "19-Oct-2026", "personCategory": "Promoters", "personName": "Tata Sons Private Limited", "exchangeMode": "Market Sale", "secAcq": "100000", "secVal": "410000000", "secType": "Equity Shares"},
+    {"symbol": "RELIANCE", "series": "EQ", "date": "16-Oct-2026", "personCategory": "KMP", "personName": "Company Secretary", "exchangeMode": "ESOP Allotment", "secAcq": "12000", "secVal": "30000000", "secType": "Equity Shares"},
+    {"symbol": "TITAN", "series": "EQ", "date": "15-Oct-2026", "personCategory": "Director", "personName": "Rekha R Jhunjhunwala", "exchangeMode": "Market Purchase", "secAcq": "25000", "secVal": "85000000", "secType": "Equity Shares"},
+    {"symbol": "HDFCBANK", "series": "EQ", "date": "10-Oct-2026", "personCategory": "Promoter Group", "personName": "HDFC Investments", "exchangeMode": "Off Market Purchase", "secAcq": "80000", "secVal": "144000000", "secType": "Equity Shares"},
+    {"symbol": "INFY", "series": "EQ", "date": "08-Oct-2026", "personCategory": "Designated Person", "personName": "Infosys Foundation trustee", "exchangeMode": "Market Sale", "secAcq": "15000", "secVal": "24000000", "secType": "Equity Shares"},
+    {"symbol": "TATAPOWER", "series": "EQ", "date": "05-Oct-2026", "personCategory": "Promoters", "personName": "Tata Sons Private Limited", "exchangeMode": "Pledge Creation", "secAcq": "100000", "secVal": "40000000", "secType": "Equity Shares"},
+    {"symbol": "ICICIBANK", "series": "EQ", "date": "28-Sep-2026", "personCategory": "KMP", "personName": "Group CFO", "exchangeMode": "Market Purchase", "secAcq": "30000", "secVal": "33000000", "secType": "Equity Shares"},
+    {"symbol": "SBIN", "series": "EQ", "date": "30-Jul-2026", "personCategory": "Director", "personName": "Board member", "exchangeMode": "Market Purchase", "secAcq": "40000", "secVal": "12000000", "secType": "Equity Shares"}
+  ]
+}

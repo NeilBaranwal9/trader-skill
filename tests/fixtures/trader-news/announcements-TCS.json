@@ -1,0 +1,24 @@
+{
+  "data": [
+    {
+      "seq": "1",
+      "attchmntFile": "https://nsearchives.nseindia.com/corporate/TCS-20261019-1.pdf",
+      "bd": "19-Oct-2026",
+      "id": "TCS-20261019-1",
+      "sm": "TCS",
+      "newseSubject": "Acquisition",
+      "attchmntText": "Tata Consultancy Services has signed a definitive agreement to acquire a European digital engineering firm for Rs 1,200 crore.",
+      "sm_name": "Tata Consultancy Services Limited"
+    },
+    {
+      "seq": "2",
+      "attchmntFile": "https://nsearchives.nseindia.com/corporate/TCS-20261005-2.pdf",
+      "bd": "05-Oct-2026",
+      "id": "TCS-20261005-2",
+      "sm": "TCS",
+      "newseSubject": "Change in Directorate",
+      "attchmntText": "Resignation of an independent director with effect from close of business hours on October 4, 2026.",
+      "sm_name": "Tata Consultancy Services Limited"
+    }
+  ]
+}

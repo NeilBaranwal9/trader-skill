@@ -1,0 +1,43 @@
+{
+  "chart": {
+    "result": [
+      {
+        "meta": {
+          "symbol": "RELIANCE.NS",
+          "regularMarketPrice": 2500.0,
+          "previousClose": 2487.1,
+          "regularMarketTime": 1792576800,
+          "regularMarketDayHigh": 2512.0,
+          "regularMarketDayLow": 2480.0,
+          "currency": "INR",
+          "exchangeName": "NSE"
+        },
+        "timestamp": [
+          1792576800
+        ],
+        "indicators": {
+          "quote": [
+            {
+              "open": [
+                2495.0
+              ],
+              "close": [
+                2500.0
+              ],
+              "high": [
+                2512.0
+              ],
+              "low": [
+                2480.0
+              ],
+              "volume": [
+                100000
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "error": null
+  }
+}

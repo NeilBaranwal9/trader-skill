@@ -1,0 +1,43 @@
+{
+  "as_of": "2026-10-21T10:00:00Z",
+  "source": "nse",
+  "note": "Delayed quotes for alerts and sizing checks. Your broker price is the one that fills.",
+  "prices": {
+    "RELIANCE": 2500.0,
+    "TCS": 4100.0,
+    "HDFCBANK": 1800.0,
+    "INFY": 1600.0,
+    "ICICIBANK": 1100.0
+  },
+  "detail": {
+    "RELIANCE": {
+      "prev_close": 2487.1,
+      "time": "21-OCT-2026 15:30:00",
+      "source": "nse",
+      "circuit_upper": 2625.0,
+      "circuit_lower": 2375.0
+    },
+    "TCS": {
+      "prev_close": 4098.4,
+      "time": "21-OCT-2026 15:30:00",
+      "source": "nse",
+      "circuit_upper": 4303.0,
+      "circuit_lower": 3893.0
+    },
+    "HDFCBANK": {
+      "prev_close": 1794.0,
+      "time": "2026-10-21T10:00:01Z",
+      "source": "yahoo"
+    },
+    "INFY": {
+      "prev_close": 1612.5,
+      "time": "2026-10-21T10:00:01Z",
+      "source": "yahoo"
+    },
+    "ICICIBANK": {
+      "prev_close": 1102.2,
+      "time": "2026-10-21T10:00:01Z",
+      "source": "yahoo"
+    }
+  }
+}

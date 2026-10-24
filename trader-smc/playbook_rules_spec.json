@@ -1,0 +1,348 @@
+{
+  "meta": {
+    "title": "Canonical Trading Master Playbook Rule Specification",
+    "source": "Guardeer 11-Chapter SMC/ICT course reconstructions",
+    "source_files": [
+      "C:/Users/Neil baranwal/Downloads/archut/chapters/chapter_01.json",
+      "C:/Users/Neil baranwal/Downloads/archut/chapters/chapter_02.json",
+      "C:/Users/Neil baranwal/Downloads/archut/chapters/chapter_03.json",
+      "C:/Users/Neil baranwal/Downloads/archut/chapters/chapter_04.json",
+      "C:/Users/Neil baranwal/Downloads/archut/chapters/chapter_05.json",
+      "C:/Users/Neil baranwal/Downloads/archut/chapters/chapter_06.json",
+      "C:/Users/Neil baranwal/Downloads/archut/chapters/chapter_07.json",
+      "C:/Users/Neil baranwal/Downloads/archut/chapters/chapter_08.json",
+      "C:/Users/Neil baranwal/Downloads/archut/chapters/chapter_09.json",
+      "C:/Users/Neil baranwal/Downloads/archut/chapters/chapter_10.json",
+      "C:/Users/Neil baranwal/Downloads/archut/chapters/chapter_11.json"
+    ],
+    "read_status": "All 11 chapters read completely, start to finish. No summarization, no skipping.",
+    "compiled": "2026-10-22",
+    "mandate": "Every rule below was extracted verbatim from the full chapter text. smc_engine.py, SMC_Kronos_Master.pine, live_self_tester.py and brain_cli.py must implement these rules with zero approximation.",
+    "caveat": "Education and analysis tooling, not financial advice."
+  },
+
+  "chapters": {
+    "ch01": {
+      "title": "True Smart Money Concept (opening lecture)",
+      "rules": [
+        {"id": "CH01.R01", "kind": "definition", "rule": "SMC reads price as a map of where resting orders (liquidity) sit and how large participants engineer price to reach them, never as patterns.", "citation": "Ch1 s1.1"},
+        {"id": "CH01.R02", "kind": "definition", "rule": "POI (Point of Interest) is a price zone where institutional buying/selling is expected; prefixed HTF POI when from a higher timeframe.", "citation": "Ch1 s1.1"},
+        {"id": "CH01.R03", "kind": "definition", "rule": "OB (Order Block) is the last opposing candle that precedes an impulsive displacement move.", "citation": "Ch1 s1.1"},
+        {"id": "CH01.R04", "kind": "definition", "rule": "IMB/FVG (Imbalance / Fair Value Gap) is a zone of inefficient price left by rapid displacement.", "citation": "Ch1 s1.1"},
+        {"id": "CH01.R05", "kind": "definition", "rule": "IDM (Inducement) is a deliberately engineered minor high/low that traps early retail entries before the real POI is reached; it must be swept before the genuine move.", "citation": "Ch1 s1.1"},
+        {"id": "CH01.R06", "kind": "definition", "rule": "BOS (Break of Structure) is a break of the most recent significant swing in trend direction, confirming continuation.", "citation": "Ch1 s1.1"},
+        {"id": "CH01.R07", "kind": "definition", "rule": "CHoCH (Change of Character) is the first break of structure against the prior trend; the reversal signal.", "citation": "Ch1 s1.1"},
+        {"id": "CH01.R08", "kind": "definition", "rule": "LQD SWEEP (liquidity sweep) is a stop-run: price spikes through an obvious high/low to fill institutional orders then reverses.", "citation": "Ch1 s1.1"},
+        {"id": "CH01.R09", "kind": "process", "rule": "HTF sets where to trade (the HTF POI); the 5-minute chart decides when (entry, stop, target).", "citation": "Ch1 s1.1 alignment matrix"},
+        {"id": "CH01.R10", "kind": "process", "rule": "Intraday sequencing expected at an HTF POI: tap POI, then form IDM, then sweep IDM liquidity, then tap OB/IMB, then displacement rejection, then entry.", "citation": "Ch1 s1.1 alignment matrix"},
+        {"id": "CH01.R11", "kind": "condition", "rule": "Do NOT enter on the first touch of a POI. The trigger is the rejection after the IDM is swept and the OB/IMB is tapped.", "citation": "Ch1 s1.2 rule 2"},
+        {"id": "CH01.R12", "kind": "condition", "rule": "Wait for a BOS in the intended direction as confirmation that the swing structure has started to break before entering.", "citation": "Ch1 s1.2 rule 2"},
+        {"id": "CH01.R13", "kind": "invalidation", "rule": "A POI/OB is invalidated by a body close through it (acceptance), never by a wick into it.", "citation": "Ch1 s1.2 rule 4"},
+        {"id": "CH01.R14", "kind": "condition", "rule": "Stops are very tight, just beyond the zone extreme that created the entry (observed 49.25 and 49.90 points, 0.11 percent, on Bank Nifty).", "citation": "Ch1 s1.2 rule 4"},
+        {"id": "CH01.R15", "kind": "process", "rule": "Targets are the next opposing liquidity pool / opposing HTF POI (supply shorts target the bottom demand POI; demand longs target the sweep level).", "citation": "Ch1 s1.2 rule 5"},
+        {"id": "CH01.R16", "kind": "condition", "rule": "Never use support/resistance, trend lines, indicators, candlestick patterns, W patterns, head-and-shoulders or triangles.", "citation": "Ch1 s1.2 rule 1 and s1.4"},
+        {"id": "CH01.R17", "kind": "condition", "rule": "Never fight the HTF POI direction on the LTF; the HTF bias is the controlling filter.", "citation": "Ch1 s1.4 red flags"},
+        {"id": "CH01.R18", "kind": "condition", "rule": "Displacement leaving an IMB/FVG is the fingerprint of institutional participation; a fast one-sided leg out of a POI is the evidence the zone is real.", "citation": "Ch1 s1.1 logic"},
+        {"id": "CH01.R19", "kind": "condition", "rule": "An IDM present between price and the POI raises the quality of the reversal (confirmation that liquidity is being engineered).", "citation": "Ch1 s1.4 A+ confluence"},
+        {"id": "CH01.R20", "kind": "process", "rule": "The edge is the R:R geometry: roughly 0.11 percent stops against 1.76 to 2.25 percent targets produce 15:1 to 20:1; one win repays many losses.", "citation": "Ch1 s1.2 rule 4"},
+        {"id": "CH01.R21", "kind": "condition", "rule": "If you do not know where the liquidity is, you yourself are the liquidity.", "citation": "Ch1 s1.7 verbatim"}
+      ]
+    },
+
+    "ch02": {
+      "title": "Fractals",
+      "rules": [
+        {"id": "CH02.R01", "kind": "definition", "rule": "A fractal is a geometric object similar to itself on all scales; in markets, the swing structure on the daily looks the same as on the 5-minute (self-similarity).", "citation": "Ch2 s1.1"},
+        {"id": "CH02.R02", "kind": "definition", "rule": "Uptrend structure is higher highs and higher lows (HH/HL); downtrend structure is lower highs and lower lows (LH/LL).", "citation": "Ch2 s1.1"},
+        {"id": "CH02.R03", "kind": "condition", "rule": "A minor pullback inside a trending leg is engineered to take liquidity, not a reversal; never buy it. The sweep of that pullback is the entry cue.", "citation": "Ch2 s1.1 and s1.2"},
+        {"id": "CH02.R04", "kind": "condition", "rule": "Mark equal highs and equal lows as a liquidity band (resting orders); the market harvests it before continuing.", "citation": "Ch2 s1.2"},
+        {"id": "CH02.R05", "kind": "process", "rule": "The POI (grey OB plus teal imbalance) sits at the end of a leg; the whole method works on any timeframe because the fractal is scale-invariant.", "citation": "Ch2 s1.1"},
+        {"id": "CH02.R06", "kind": "process", "rule": "Shift timeframes downward (Daily to 5-minute to 1-minute) to expose the internal fractal, its CHoCH, its IDM and its BOS; staying on the higher timeframe means no entry.", "citation": "Ch2 s1.2 rule 3"},
+        {"id": "CH02.R07", "kind": "process", "rule": "Entry is placed at the imbalance/FVG zone left by the break after the pullback liquidity is swept and price prints a BOS.", "citation": "Ch2 s1.2 rule 3"},
+        {"id": "CH02.R08", "kind": "invalidation", "rule": "Invalidation is price reclaiming the POI or body-closing back beyond the broken structure, never a wick into it.", "citation": "Ch2 s1.2 rule 4"},
+        {"id": "CH02.R09", "kind": "condition", "rule": "Stops are tiny and structural: observed 41.90 points (0.10 percent) and 151.65 points (0.34 percent) on Bank Nifty.", "citation": "Ch2 s1.2 rule 4"},
+        {"id": "CH02.R10", "kind": "process", "rule": "Targets are the next opposing fractal level / liquidity pool on the higher timeframe (observed targets 1059.85 pts 2.48 percent and 1923.85 pts 4.26 percent).", "citation": "Ch2 s1.2 rule 5"},
+        {"id": "CH02.R11", "kind": "process", "rule": "Hold while the fractal continues to print lower highs and lower lows (or HH/HL); roll the target forward as each BOS confirms.", "citation": "Ch2 s1.2 rule 5"},
+        {"id": "CH02.R12", "kind": "condition", "rule": "The crowd's collective image (buy from below after a rally) is itself the liquidity that funds the institutional move.", "citation": "Ch2 s1.1 logic"},
+        {"id": "CH02.R13", "kind": "condition", "rule": "For option trades, check the expiry clock against the expected move duration (a 1400 point move spanning two expiries needs longer-dated contracts).", "citation": "Ch2 s1.1"}
+      ]
+    },
+
+    "ch03": {
+      "title": "BOS, CHoCH and Inducement (Structure Mapping)",
+      "rules": [
+        {"id": "CH03.R01", "kind": "definition", "rule": "Structure Mapping is built from exactly three components: BOS, CHoCH and IDM. BOS is the continuation pattern; CHoCH is the turning point.", "citation": "Ch3 s1.1"},
+        {"id": "CH03.R02", "kind": "condition", "rule": "HARD RULE 1: BOS and CHoCH are valid ONLY when a candle body closes beyond the broken level. A wick-only breach that closes back inside is a BOS sweep (liquidity grab), not a BOS.", "citation": "Ch3 s1.1 Five Hard Rules"},
+        {"id": "CH03.R03", "kind": "condition", "rule": "HARD RULE 2: IDM does NOT require a body close; a wick or tap of the swing is enough.", "citation": "Ch3 s1.1 Five Hard Rules"},
+        {"id": "CH03.R04", "kind": "condition", "rule": "HARD RULE 3: CHoCH is always a LEFT swing (the swing on the left side of the higher high in an uptrend flip; left of the lower low in a downtrend flip). A right-side swing is never a CHoCH.", "citation": "Ch3 s1.1 Five Hard Rules"},
+        {"id": "CH03.R05", "kind": "condition", "rule": "HARD RULE 4: A higher high (or lower low) is confirmed by the IDM on its LEFT side; the first, nearest left swing is the IDM. The second or third farther swing is not needed.", "citation": "Ch3 s1.1 Five Hard Rules"},
+        {"id": "CH03.R06", "kind": "condition", "rule": "HARD RULE 5: CHoCH is marked ONCE when the trend flips; every subsequent break in the new trend is a BOS. Exception: a double CHoCH exists when after the first CHoCH price breaks the next point without breaking the far point (trend flipped again).", "citation": "Ch3 s1.1 Five Hard Rules and s3.3.2"},
+        {"id": "CH03.R07", "kind": "process", "rule": "Where to start mapping: zoom the higher timeframe fully out, find the lowest point of the most recent big decline (if market is rising) or the highest point of the most recent big rally (if falling), and start the map from that extreme. Never from the middle, never from distant history.", "citation": "Ch3 s1.2 rule 1"},
+        {"id": "CH03.R08", "kind": "definition", "rule": "In an uptrend mark each HH and HL: each body close above a prior HH is a BOS; the break of the last HL is the CHoCH. In a downtrend mark each LL and LH: each body close below a prior LL is a BOS; the break of the last LH is the CHoCH.", "citation": "Ch3 s1.2 rule 2"},
+        {"id": "CH03.R09", "kind": "definition", "rule": "A higher low only becomes a higher low once the BOS prints; it is safe until broken.", "citation": "Ch3 s1.2 rule 3"},
+        {"id": "CH03.R10", "kind": "condition", "rule": "CHoCH is confirmed by a body close, or a gap opening followed by a body close, beyond the protected swing level. Treat an entire gap sequence as one candle.", "citation": "Ch3 s1.2 rule 3 and s1.4"},
+        {"id": "CH03.R11", "kind": "definition", "rule": "A swing is defined by an impulse plus a correction in which liquidity from the previous candle is taken (IMPULSE / CORRECTION / LQD).", "citation": "Ch3 figure 3.6"},
+        {"id": "CH03.R12", "kind": "condition", "rule": "Ignore internal structure between an HH and its HL; marking anything there is noise.", "citation": "Ch3 s1.2 rule 2 and s1.4"},
+        {"id": "CH03.R13", "kind": "condition", "rule": "Valid pullback (IDM candidate) rule: the inside bar's OWN low must be swept. Taking the low of a candle that is itself inside the inside bar means nothing. An inside-bar cluster counts as a single candle.", "citation": "Ch3 s1.2 rule 5"},
+        {"id": "CH03.R14", "kind": "invalidation", "rule": "Invalid pullbacks (do not mark as IDM): (a) only the inner candle's low taken, not the inside bar's low; (b) cluster forms inside-bar inside inside-bar, inner candle takes the high but the inside bar's low is not taken; (c) after the inside bar price runs directly up and body-closes above without ever taking the inside bar's low; (d) price taps the inside bar's low but no body close below, no wick below and no body close above; (e) no candle takes the previous candle's low and price does not body-close above; (f) the inside bar's low is not taken and price just body-closes upward.", "citation": "Ch3 s1.2 rule 5 invalid pullbacks catalogue"},
+        {"id": "CH03.R15", "kind": "process", "rule": "Entry into the trend is on the IDM sweep: wait for price to take the first left swing (IDM) then continue with the mapped direction; the entry is at the structural reaction, not the raw break.", "citation": "Ch3 s1.2 rule 4"},
+        {"id": "CH03.R16", "kind": "process", "rule": "Stop-loss sits beyond the structural point that created the entry (the IDM or the broken swing); targets are the next mapped structural level, rolled forward as each BOS confirms.", "citation": "Ch3 s1.2 rule 4"},
+        {"id": "CH03.R17", "kind": "condition", "rule": "The 30-minute IDM sits slightly higher; the 5-minute IDM forms slightly lower: the finer timeframe refines the IDM location for entry.", "citation": "Ch3 s1.1 alignment matrix"}
+      ]
+    },
+
+    "ch04": {
+      "title": "Order Block, FVG and Order Flow",
+      "rules": [
+        {"id": "CH04.R01", "kind": "condition", "rule": "FVG is created only in unhealthy price action (sudden displacement of 2-4 oversized candles); healthy drifting price creates no FVG.", "citation": "Ch4 s1.1"},
+        {"id": "CH04.R02", "kind": "definition", "rule": "Buy-side FVG construction: take the FIRST candle's HIGH (wick or body, whichever is the highest point), SKIP the SECOND candle, take the THIRD candle's LOW. The gap between first high and third low is the FVG.", "citation": "Ch4 s1.1 FVG rules"},
+        {"id": "CH04.R03", "kind": "definition", "rule": "Sell-side FVG construction: take the FIRST candle's LOW, SKIP the SECOND candle, take the THIRD candle's HIGH. That gap is the FVG.", "citation": "Ch4 s1.1 FVG rules"},
+        {"id": "CH04.R04", "kind": "invalidation", "rule": "Invalid FVG: if the first candle's high and the third candle's low meet (no gap remains), there is no FVG; skip it.", "citation": "Ch4 s1.1 FVG rules"},
+        {"id": "CH04.R05", "kind": "condition", "rule": "Inside-bar FVG: if the second or third candle is an inside bar, the whole inside-bar cluster counts as ONE candle; the candle that pokes outside becomes the second and the next becomes the third. If the structure forms entirely inside an inside bar, it is not important; do not mark it.", "citation": "Ch4 s1.1 FVG rules"},
+        {"id": "CH04.R06", "kind": "condition", "rule": "Candle colour and FVG size do not matter; a large FVG and a tiny FVG have equal power.", "citation": "Ch4 s1.1 FVG rules"},
+        {"id": "CH04.R07", "kind": "condition", "rule": "Only look for FVGs between the IDM and the higher low (uptrend) or between the IDM and the lower high (downtrend). Do not find an FVG without the IDM; the entry is only built after the IDM.", "citation": "Ch4 s1.1 FVG rules"},
+        {"id": "CH04.R08", "kind": "condition", "rule": "Of the many FVGs in a leg, only the FVG that coincides with the Order Block works; the other FVGs will simply get broken.", "citation": "Ch4 s1.1 FVG rules"},
+        {"id": "CH04.R09", "kind": "definition", "rule": "Uptrend OB: the LAST SELLING candle before the bullish displacement, and there must be an FVG ABOVE it. Downtrend OB: the LAST BUYING candle before the bearish displacement, with an FVG BELOW it.", "citation": "Ch4 s1.1 OB rules"},
+        {"id": "CH04.R10", "kind": "condition", "rule": "The order block is the candle with the MOST selling (uptrend) / MOST buying (downtrend) in the displacement leg; the candle colour does not matter.", "citation": "Ch4 s1.1 OB rules"},
+        {"id": "CH04.R11", "kind": "process", "rule": "OB shift rule: if the candidate candle has no FVG in the required direction, SHIFT to the next candle (next lower in a downtrend, next higher in an uptrend) and re-check; keep shifting until a candle with the required FVG is found. That candle is the true order block.", "citation": "Ch4 s1.1 OB rules"},
+        {"id": "CH04.R12", "kind": "definition", "rule": "Wick vs body refinement: if the OB candle WICKED the previous candle's extreme (the low in a downtrend, the high in an uptrend) and then reversed, the OB collapses to just that wick. If a BODY took the extreme, take the full body and use its 50 percent as the refined zone.", "citation": "Ch4 s1.1 OB rules"},
+        {"id": "CH04.R13", "kind": "condition", "rule": "Only the first OB (just above the IDM) and the very last / extreme OB in a leg work; the order blocks in between give temporary momentum, not the big move.", "citation": "Ch4 s1.1 OB rules"},
+        {"id": "CH04.R14", "kind": "definition", "rule": "Order Flow: the pullback leg on which price returns to tap the OB plus FVG. In an uptrend the working order flow is the LAST SELLING pullback; in a downtrend the LAST BUYING pullback. Once price taps a pullback, that zone is used up.", "citation": "Ch4 s1.1"},
+        {"id": "CH04.R15", "kind": "condition", "rule": "Inside any valid (un-tapped) order flow you will always find an order block and an FVG.", "citation": "Ch4 s1.7"},
+        {"id": "CH04.R16", "kind": "process", "rule": "Entry is when price taps the order block's FVG, or the order block itself, or the 50 percent of the order block's body; on the order flow leg, after the IDM is taken and the structure confirmed.", "citation": "Ch4 s1.2 rule 3"},
+        {"id": "CH04.R17", "kind": "process", "rule": "Stop-loss sits beyond the order block's extreme (beyond its extreme wick or body).", "citation": "Ch4 s1.2 rule 4"},
+        {"id": "CH04.R18", "kind": "process", "rule": "Refinement: contract a large HTF OB into a smaller LTF OB found inside the same zone (observed 4H 200 pts to 15m 75 pts to 5m 25 pts; 135 to 33; 90 to 20). Same trade idea, smaller stop, better R:R.", "citation": "Ch4 s1.2 rule 4"},
+        {"id": "CH04.R19", "kind": "process", "rule": "Target is the BOS, or the swing formed just below/above the BOS.", "citation": "Ch4 s1.2 rule 5"},
+        {"id": "CH04.R20", "kind": "invalidation", "rule": "Do not take an already-tapped order flow (nothing is left in it); do not pick the OB by colour; do not mark FVGs without an IDM; do not take every FVG in a leg.", "citation": "Ch4 s1.4 red flags"}
+      ]
+    },
+
+    "ch05": {
+      "title": "Liquidity",
+      "rules": [
+        {"id": "CH05.R01", "kind": "definition", "rule": "Liquidity is the fuel of the market; the more liquidity, the more momentum; with no liquidity the market stops.", "citation": "Ch5 s1.1"},
+        {"id": "CH05.R02", "kind": "definition", "rule": "External liquidity rests at the outermost extremes: Previous Day High (PDH), Previous Day Low (PDL), and significant swing highs / swing lows. Above the higher high and below the higher low is external.", "citation": "Ch5 s1.1"},
+        {"id": "CH05.R03", "kind": "definition", "rule": "Internal liquidity rests inside the range: equal lows, equal highs, trend lines, W patterns, M patterns, head-and-shoulders, triangles, wedges and channels. Around 90 percent of retail gets trapped here.", "citation": "Ch5 s1.1 and s3.5"},
+        {"id": "CH05.R04", "kind": "process", "rule": "Trend-dependent target table: UP trend plus PDL grabbed means full target is PDH. UP trend plus PDH grabbed means only a short dip to the LTF POI then resume up. DOWN trend plus PDH grabbed means full target is PDL. DOWN trend plus PDL grabbed means only a small bounce to the LTF POI then resume down. The whole game is the trend.", "citation": "Ch5 s1.1 trend table"},
+        {"id": "CH05.R05", "kind": "process", "rule": "After a BOS never enter on the breakout. In an uptrend buy at the LOW's POI (the OB/FVG left below) and sell at the high; in a downtrend sell at the HIGH's POI. Above the BOS there is a lot of liquidity.", "citation": "Ch5 s1.1 after BOS"},
+        {"id": "CH05.R06", "kind": "process", "rule": "After a CHoCH never enter at the CHoCH itself. A counter-move comes FIRST: after an up-trend CHoCH a LONG buying pullback runs to the first left-side order block (just below the previous higher high); after a down-trend CHoCH a selling dip comes first. The entry is at that first left-side POI.", "citation": "Ch5 s1.1 after CHoCH"},
+        {"id": "CH05.R07", "kind": "definition", "rule": "PDH/PDL twist: when price grabs the previous day's high or low and you plan a reversal, mark the FIRST left swing as CHoCH (not IDM) because the direction has flipped. Liquidity grabbed is why the direction flips.", "citation": "Ch5 s1.1 and s3.2"},
+        {"id": "CH05.R08", "kind": "condition", "rule": "The market does not work from an order block or an FVG; it works on liquidity. If the big player's order is not filled, the OB and FVG are of no use.", "citation": "Ch5 s3.2 and s1.7"},
+        {"id": "CH05.R09", "kind": "condition", "rule": "Equal highs and equal lows stack a large pool of liquidity; they are high-probability targets.", "citation": "Ch5 s1.1 and s1.2 rule 4"},
+        {"id": "CH05.R10", "kind": "condition", "rule": "A trend line works only about 2 times in 10, just enough that retail trusts it; the other 8 times it fails and the crowd is harvested.", "citation": "Ch5 s3.5"},
+        {"id": "CH05.R11", "kind": "process", "rule": "After a PDH/PDL or swing liquidity grab, drop to the lower timeframe, find the OB/FVG and enter when price taps it; SL sits just beyond the POI; targets are the external liquidity levels per the trend table.", "citation": "Ch5 s1.2 rules 2-5"},
+        {"id": "CH05.R12", "kind": "invalidation", "rule": "If the grab is against your trend, cap the target at the LTF POI and expect continuation in the trend direction afterwards; never target the opposite extreme on an against-trend grab.", "citation": "Ch5 s1.2 rule 4 and s1.4"}
+      ]
+    },
+
+    "ch06": {
+      "title": "POI and the Five Ranked Entry Models",
+      "rules": [
+        {"id": "CH06.R01", "kind": "definition", "rule": "POI (Price Of Interest) is the place where we are interested in taking an entry: composed of the Order Block, FVG and Order Flow.", "citation": "Ch6 s1.1"},
+        {"id": "CH06.R02", "kind": "definition", "rule": "IFSC candle: a candle that sweeps or grabs liquidity (a swing, a BOS or a CHoCH) with a body close beyond it. When the IDM is swept by such a candle that is the Model 1 trigger.", "citation": "Ch6 s1.1"},
+        {"id": "CH06.R03", "kind": "definition", "rule": "Displacement is an impulsive leg full of FVGs with little or no retracement; the first sign that big players have entered.", "citation": "Ch6 s1.1"},
+        {"id": "CH06.R04", "kind": "invalidation", "rule": "A leg with three big candles but NO FVG and NO order block inside it is a TRAP leg (fake external move); never enter there even with 150 points of momentum. First the fake external move, then the genuine internal displacement.", "citation": "Ch6 s1.1 and s1.7"},
+        {"id": "CH06.R05", "kind": "definition", "rule": "Engineering / Extreme liquidity: the extra POI sitting just before the extreme POI (the swing before the extreme order block / CHoCH). It is a deliberate trap; never take an entry there.", "citation": "Ch6 s1.1"},
+        {"id": "CH06.R06", "kind": "condition", "rule": "Only three entry places exist in any structure: the first POI, one more, and the extreme POI. Never enter in the middle.", "citation": "Ch6 s1.7"},
+        {"id": "CH06.R07", "kind": "condition", "rule": "HTF value is always greater than LTF value. A whole fake leg on the HTF can be nothing but a wick while on the LTF the same thing is a body close; this is how retail gets trapped. Always analyse HTF first, then drop to LTF.", "citation": "Ch6 s1.1 and s1.7"},
+        {"id": "CH06.R08", "kind": "condition", "rule": "Fuel rule: the further you want to travel the more fuel (liquidity) you need. A 2500-point daily target needs days of trapping; a 100-point scalp needs a 1-minute grab.", "citation": "Ch6 s1.1 and s1.7"},
+        {"id": "CH06.R09", "kind": "process", "rule": "Final confirmation sequence before a large move: external liquidity grab, then buyer trap, then seller trap, then side-ways trapping, then displacement (possibly a gap-up), then retest, then the real move.", "citation": "Ch6 s1.2 rule 5 and s3.5"},
+        {"id": "CH06.R10", "kind": "invalidation", "rule": "A body close against the setup (below the IDM when long; through the CHoCH without a sweep) invalidates the setup.", "citation": "Ch6 s1.2 rule 4"},
+        {"id": "CH06.R11", "kind": "process", "rule": "SL sits beyond the POI (the order block / HTF POI extreme) so the wick-traps of the LTF cannot reach it. For a HTF POI entry, SL goes just beyond the HTF POI.", "citation": "Ch6 s1.2 rule 4"},
+        {"id": "CH06.R12", "kind": "process", "rule": "Target is the HTF BOS / the next HTF POI / the opposing liquidity. Preferred: the FVG just below the higher high rather than exactly the HH.", "citation": "Ch6 s1.2 rule 5"},
+        {"id": "CH06.R13", "kind": "process", "rule": "For a Daily or 4H order block, check the lower-timeframe displacement as additional confirmation (observed: a 127-point 1-minute candle where the 5-minute showed only about 20 points).", "citation": "Ch6 s1.7 and s3.4"}
+      ]
+    },
+
+    "ch07": {
+      "title": "All Five Block Types and Premium/Discount",
+      "rules": [
+        {"id": "CH07.R01", "kind": "definition", "rule": "Advance Order Block: an order block WITHOUT an FVG. The entire candle is the order block; its 50 percent (mean threshold) is the working level.", "citation": "Ch7 s1.1"},
+        {"id": "CH07.R02", "kind": "definition", "rule": "Mitigation Block: a block where price makes a swing high (or low) but FAILS to break the previous opposite swing; it takes only ONE side of liquidity.", "citation": "Ch7 s1.1"},
+        {"id": "CH07.R03", "kind": "definition", "rule": "Breaker Block: the block that takes BOTH sides of liquidity (sell-side then buy-side, or buy-side then sell-side) before tapping the order block and continuing.", "citation": "Ch7 s1.1"},
+        {"id": "CH07.R04", "kind": "condition", "rule": "The only difference between a breaker block and a mitigation block is that the breaker takes both liquidity sides; the mitigation takes only one.", "citation": "Ch7 s1.7"},
+        {"id": "CH07.R05", "kind": "definition", "rule": "Rejection Block: the wick left at a swing turning point. Price returns to tap that wick zone and reverses.", "citation": "Ch7 s1.1"},
+        {"id": "CH07.R06", "kind": "condition", "rule": "Rejection block wick counts: on a lower timeframe (1m/2m/3m) at least TWO wicks are required; on a higher timeframe (30m/1H/4H/Daily) a single strong wick is enough.", "citation": "Ch7 s1.1"},
+        {"id": "CH07.R07", "kind": "condition", "rule": "Rejection block 50 percent rule: if a body closes beyond the wick's 50 percent (mean threshold) against the intended direction, the setup is a trap (fails about 90 percent, works 10 percent); if the body cannot close beyond the 50 percent, it works about 99 percent.", "citation": "Ch7 s1.1 and s1.7"},
+        {"id": "CH07.R08", "kind": "condition", "rule": "Rejection block stops are very small; the setup therefore needs a complete reason (HTF POI, all OBs/FVGs filled, or previous-day/weekly liquidity).", "citation": "Ch7 s1.1"},
+        {"id": "CH07.R09", "kind": "definition", "rule": "Reclaimed Order Block: built on the Market Maker Buy/Sell Model. Big players pre-place counter-trade orders while price still moves the opposite way; the order blocks on the LEFT side of the turning point at a HTF POI become reclaimed once price turns with an MSS and a displacement.", "citation": "Ch7 s1.1"},
+        {"id": "CH07.R10", "kind": "condition", "rule": "Reclaimed OB selection: when price is going up and turns down, take the order block at the swing HIGH; when price is going down and turns up, take the order block at the swing LOW.", "citation": "Ch7 s1.1 and s1.7"},
+        {"id": "CH07.R11", "kind": "condition", "rule": "Every block (breaker, mitigation, rejection, reclaimed) requires a HIGHER-TIMEFRAME REASON: a HTF POI/PI, a previous-day/week/month liquidity grab, or a completed displacement. Without a reason the block means nothing.", "citation": "Ch7 s1.7"},
+        {"id": "CH07.R12", "kind": "invalidation", "rule": "A body close beyond a block's 50 percent (mean threshold) against the trade invalidates the block (explicit for rejection blocks and one-colour blocks).", "citation": "Ch7 s1.2 rule 4"},
+        {"id": "CH07.R13", "kind": "process", "rule": "Premium/Discount: configure the Fibonacci with only 0, 0.5 and 1. Below 0.5 is the discount (buy); above 0.5 is the premium (sell); 0.5 is equilibrium. Only when the bias agrees.", "citation": "Ch7 s1.1 and s1.7"},
+        {"id": "CH07.R14", "kind": "condition", "rule": "If the bias is wrong, the premium/discount rule fails; the target direction must be established first.", "citation": "Ch7 s1.1"},
+        {"id": "CH07.R15", "kind": "process", "rule": "Breaker SL sits above the breaker block (or above its last FVG point). Breaker target: the un-swept opposite previous-day level.", "citation": "Ch7 s1.2 rule 4 and s3.3.3"},
+        {"id": "CH07.R16", "kind": "process", "rule": "Counter-trend entries carry small targets; with-trend entries carry large targets.", "citation": "Ch7 s1.2 rule 5 and s1.7"},
+        {"id": "CH07.R17", "kind": "process", "rule": "General block targets: the opposite previously-unswept liquidity, the next HTF POI/BOS, or the first small FVG.", "citation": "Ch7 s1.2 rule 5"},
+        {"id": "CH07.R18", "kind": "condition", "rule": "The LTF changes trend first, and it does so precisely at the HTF POI; treat it as an early-warning sign but only with the HTF known.", "citation": "Ch7 s1.1 logic"}
+      ]
+    },
+
+    "ch08": {
+      "title": "ITH, ITL, STH, STL (Three-Candle Formation)",
+      "rules": [
+        {"id": "CH08.R01", "kind": "definition", "rule": "Three-candle formation: three candles where the MIDDLE candle is either the highest (a bearish three-candle swing, a top) or the lowest (a bullish three-candle swing, a bottom), flanked by the left and right candles.", "citation": "Ch8 s1.1"},
+        {"id": "CH08.R02", "kind": "definition", "rule": "STH (Short Term High) / STL (Short Term Low): minor, temporary highs/lows formed inside the ITH-ITL range; the fractal children of the ITH/ITL.", "citation": "Ch8 s1.1"},
+        {"id": "CH08.R03", "kind": "definition", "rule": "ITH (Intermediate Term High): a major swing high where the middle three-candle swing is the highest, with a lower three-candle swing on the left AND on the right. ITL is the mirror (middle lowest, higher swings flanking).", "citation": "Ch8 s1.1"},
+        {"id": "CH08.R04", "kind": "condition", "rule": "HARD RULE: as long as the bias is UP, the ITL will NOT break (each ITH breaks and new ITLs keep forming). As long as the bias is DOWN, the ITH will NOT break.", "citation": "Ch8 s1.1 core rules"},
+        {"id": "CH08.R05", "kind": "condition", "rule": "The three-candle swing breaks only when the bias flips.", "citation": "Ch8 s1.1 core rules"},
+        {"id": "CH08.R06", "kind": "process", "rule": "HARD RULE: confirm the three-candle swings first, and only afterwards start the ITH/ITL map.", "citation": "Ch8 s1.1 core rules"},
+        {"id": "CH08.R07", "kind": "condition", "rule": "HARD RULE: master a big timeframe for direction and plan the trade on the lower timeframe. If you look for direction on the lower timeframe you achieve nothing; direction there changes every half-day.", "citation": "Ch8 s1.1 core rules"},
+        {"id": "CH08.R08", "kind": "process", "rule": "Timeframe choice: for forex use the 1-hour chart for structure mapping and the 4-hour chart for the three-candle formation; for the Indian market use the BOS/CHoCH/IDM mapping.", "citation": "Ch8 s1.1 core rules"},
+        {"id": "CH08.R09", "kind": "definition", "rule": "PD array: an order block plus FVG zone. When a PD array overlaps an FVG it is a double PD array and is strong.", "citation": "Ch8 s1.1"},
+        {"id": "CH08.R10", "kind": "process", "rule": "Stop-loss goes beyond the last line of defence (the ITH/ITL is the first line of defence). A break of the ITL while bias is up (or the ITH while bias is down) means the bias itself has changed.", "citation": "Ch8 s1.2 rule 4"},
+        {"id": "CH08.R11", "kind": "process", "rule": "Targets: the next ITH (in an uptrend) / next ITL (in a downtrend) or the marked PD-array target. Short-term (LTF) bias trades carry small targets; HTF-bias trades carry large targets.", "citation": "Ch8 s1.2 rule 5"},
+        {"id": "CH08.R12", "kind": "condition", "rule": "You cannot plan an entry at a point that does not exist: if there is no POI in the whole leg, price has no reason to go and it reverses.", "citation": "Ch8 s1.2 rule 3 and s1.4"},
+        {"id": "CH08.R13", "kind": "condition", "rule": "The LTF fractal inside one HTF candle is the trap: an entire 4H candle contains a 1-minute uptrend or range that means nothing. Never take direction from it.", "citation": "Ch8 s1.1 and s3.1"},
+        {"id": "CH08.R14", "kind": "condition", "rule": "The Indian market session runs about 6.5 hours versus 24 hours for forex; candle counts and structure density differ accordingly.", "citation": "Ch8 s1.5"}
+      ]
+    },
+
+    "ch09": {
+      "title": "Bias (ACTUAL BIAS)",
+      "rules": [
+        {"id": "CH09.R01", "kind": "definition", "rule": "ACTUAL BIAS = Time and Price Theory + Daily Bias + Dealing Range. All three components combined produce the actual bias; any single component alone is incomplete.", "citation": "Ch9 s1.1 and s1.7"},
+        {"id": "CH09.R02", "kind": "definition", "rule": "OHLC pattern (bearish day/week/month, negative sentiment): Open, then a temporary HIGH early, then the LOW (the big expansion down), then CLOSE near the low.", "citation": "Ch9 s1.1"},
+        {"id": "CH09.R03", "kind": "definition", "rule": "OLHC pattern (bullish day/week/month, positive data): Open, then a temporary LOW (the fake move), then the HIGH (the real momentum), then CLOSE near the high.", "citation": "Ch9 s1.1"},
+        {"id": "CH09.R04", "kind": "definition", "rule": "Daily Bias is the directional read from the daily candle pattern (OHLC versus OLHC) and daily structure; also read the same pattern on weekly and monthly candles.", "citation": "Ch9 s1.1"},
+        {"id": "CH09.R05", "kind": "definition", "rule": "Dealing Range: the range between the range high (buy-side liquidity, BSL) and the range low (sell-side liquidity, SSL). It is the most important tool of the bias method: it converts direction into specific liquidity targets.", "citation": "Ch9 s1.1"},
+        {"id": "CH09.R06", "kind": "definition", "rule": "Institutional levels: the Macro Institutional Level, the Intermediate Term Institutional Level and the Daily Short Term Institutional Level.", "citation": "Ch9 s1.1"},
+        {"id": "CH09.R07", "kind": "process", "rule": "HARD RULE: always analyse from the higher timeframe to the lower timeframe: Monthly, then Weekly, then Daily, then 15m, then 5m. Never the reverse. Analysing on the LTF and glancing up produces wrong bias and everything appears to fail.", "citation": "Ch9 s1.1 core rules and s1.7"},
+        {"id": "CH09.R08", "kind": "process", "rule": "Once the bias is established, drop to the LTF and look ONLY for entries in the bias direction: whenever a selling candle forms (bias up) look for the buy opportunity.", "citation": "Ch9 s1.2 rule 3"},
+        {"id": "CH09.R09", "kind": "invalidation", "rule": "The bias is invalidated when the OHLC/OLHC pattern is contradicted (a bullish day closing near its low) or the dealing-range extreme is broken against the bias.", "citation": "Ch9 s1.2 rule 4"},
+        {"id": "CH09.R10", "kind": "process", "rule": "Targets are the dealing-range liquidity: buy-side liquidity (BSL) for longs; sell-side liquidity (SSL) for shorts. Stops go beyond the structure that confirms the bias.", "citation": "Ch9 s1.2 rule 5"},
+        {"id": "CH09.R11", "kind": "condition", "rule": "A temporary bias change is not the actual bias; a single-component read is the reason most biases fail.", "citation": "Ch9 s1.4 red flags"}
+      ]
+    },
+
+    "ch10": {
+      "title": "Killzones, OTE, CBDR, Narrative and the 3 B's",
+      "rules": [
+        {"id": "CH10.R01", "kind": "definition", "rule": "Bias's second name is direction. Without direction every strategy sits below 50 percent (shooting blindfolded).", "citation": "Ch10 s1.1"},
+        {"id": "CH10.R02", "kind": "definition", "rule": "Market Narrative has two parts: (1) the daily-chart story (what the daily says, where price sits: premium/discount/equilibrium) and (2) the current trading range / Dealing Range story.", "citation": "Ch10 s1.1"},
+        {"id": "CH10.R03", "kind": "process", "rule": "The 3 B's checklist for daily bias: (1) has liquidity been TAKEN? (2) has an imbalance been REBALANCED (an FVG, volume imbalance, gap, order block, mitigation block or liquidity void tapped)? (3) has market structure SHIFTED (MSS)? When all three align the narrative is complete and the direction is resolved.", "citation": "Ch10 s1.1 and s1.2"},
+        {"id": "CH10.R04", "kind": "definition", "rule": "Killzones are the specific time windows inside sessions where big momentum, high volatility and expansion occur; trade inside them, not all day.", "citation": "Ch10 s1.1"},
+        {"id": "CH10.R05", "kind": "definition", "rule": "CBDR (Central Bank Dealers Range): the zone that forms before the Asian killzone (between 2:00 and 8:00 in the educator's forex example). It predicts the High of Day or Low of Day.", "citation": "Ch10 s1.1"},
+        {"id": "CH10.R06", "kind": "condition", "rule": "The smaller the CBDR, the more powerful it is. A large CBDR can cause problems.", "citation": "Ch10 s1.1 and s1.7"},
+        {"id": "CH10.R07", "kind": "process", "rule": "CBDR projections: mark the CBDR high and low, then clone the same-size box up to 4 times above (optionally below): the 1st to 4th Standard Divisions. Price usually reaches the 1st and 2nd SD; the 3rd and 4th are rare (far POI or news volatility).", "citation": "Ch10 s1.1"},
+        {"id": "CH10.R08", "kind": "condition", "rule": "CBDR is applied ONLY in the bias direction. If price moves against the bias, forget CBDR. Marking both directions is gambling.", "citation": "Ch10 s1.1 and s1.7"},
+        {"id": "CH10.R09", "kind": "invalidation", "rule": "The CBDR-predicted high/low of day holds only until the opposite extreme (the Asian low / low of day, or high of day) breaks.", "citation": "Ch10 s1.2 rule 4"},
+        {"id": "CH10.R10", "kind": "process", "rule": "Asian Range entry: inside the Asian range find the POI / liquidity part. If the Asian high is taken with displacement in the bias direction, look for the entry; if price runs the other way at the Asian open, the opposite plan applies.", "citation": "Ch10 s1.2 rule 2"},
+        {"id": "CH10.R11", "kind": "definition", "rule": "OTE (Optimal Trade Entry): Fibonacci levels 0.618, 0.705, 0.786 (plus 0.5, -0.27, -0.62 and -1). The OTE zone is the 0.618-0.786 retracement band.", "citation": "Ch10 s1.1 and s1.5"},
+        {"id": "CH10.R12", "kind": "process", "rule": "OTE marking: mark the FULL leg, bottom-to-high for a buy, high-to-bottom for a sell (body-to-body where applicable), with no big pullbacks inside (minor pullbacks acceptable).", "citation": "Ch10 s1.2 rule 2"},
+        {"id": "CH10.R13", "kind": "process", "rule": "OTE entry only with confirmation: wait for a rejection or displacement on the lower timeframe at the OTE level; never enter blind.", "citation": "Ch10 s1.2 rule 3 and s1.7"},
+        {"id": "CH10.R14", "kind": "invalidation", "rule": "Check there is no HURDLE (an obstacle: another POI or liquidity) between the OTE entry and the target; a blocked path invalidates the OTE leg.", "citation": "Ch10 s1.2 rule 2 and s1.4"},
+        {"id": "CH10.R15", "kind": "process", "rule": "OTE targets are the opposing liquidity / the opposite extreme of the marked leg; do not enter at the leg low/high directly, wait for the swing and the 0.5/OTE confirmation.", "citation": "Ch10 s1.2 rule 5 and s1.4"},
+        {"id": "CH10.R16", "kind": "condition", "rule": "Do not trade every day. Intraday does not mean trading daily; confirm the direction first.", "citation": "Ch10 s1.4 retail traps"}
+      ]
+    },
+
+    "ch11": {
+      "title": "Grand Synthesis: Fractal + Bias + Structure + Liquidity = TRUE ICT",
+      "rules": [
+        {"id": "CH11.R01", "kind": "condition", "rule": "The dependency chain: without liquidity, market structure is not possible. Without market structure, bias is not possible. Without bias, fractal is not possible. And without fractal, none of this is possible. Learn and apply the chain in order: Liquidity, then Structure, then Bias, then Fractal.", "citation": "Ch11 s1.1 core rules"},
+        {"id": "CH11.R02", "kind": "definition", "rule": "The fractal is the market's actual algorithm; it cannot be denied, it cannot be proven wrong. Every other concept shows only probabilities because the fractal nature is missing from it.", "citation": "Ch11 s1.1"},
+        {"id": "CH11.R03", "kind": "condition", "rule": "No single strategy works everywhere: standard deviation, silver bullet, session highs, AMD patterns work in their own place, not everywhere. A strategy without the fractal context is roulette.", "citation": "Ch11 s1.1 core rules"},
+        {"id": "CH11.R04", "kind": "condition", "rule": "Bias needs a DESTINATION, not just a direction: a train running between stations. Know the station (the POI the move is travelling to) or wait for hints.", "citation": "Ch11 s1.3"},
+        {"id": "CH11.R05", "kind": "condition", "rule": "Hints that you boarded the wrong train: failed sweeps, wrong-side inducement, displacement against your read. When stuck between two POIs, that is where bias gets marked wrongly.", "citation": "Ch11 s1.3"},
+        {"id": "CH11.R06", "kind": "definition", "rule": "Market structure is a graveyard that tells what people did in the past; read it backwards and catch the present through the past. Structure records completed business (orders taken, traders trapped).", "citation": "Ch11 s1.4"},
+        {"id": "CH11.R07", "kind": "definition", "rule": "The spark and the explosion: a spark fires on a lower timeframe because of which the higher timeframe explodes. An explosive HTF move occurs when the HTF has a formation to complete (a POI to reach, an imbalance to rebalance, a structure to shift); the LTF spark only detonates an already-loaded HTF setup.", "citation": "Ch11 s1.4"},
+        {"id": "CH11.R08", "kind": "definition", "rule": "Advanced liquidity: inducement (IDM) is how the trap is baited; displacement is the evidence the trap has been sprung; internal structure is where the trap machinery runs; large numbers (institutional size) are who gets trapped.", "citation": "Ch11 s1.5"},
+        {"id": "CH11.R09", "kind": "process", "rule": "Four questions on every timeframe: (1) which liquidity was swept? (2) did displacement follow? (3) did structure shift (BOS/CHoCH)? (4) which POI is pending and what is the destination?", "citation": "Ch11 s1.2 fractal reading procedure"},
+        {"id": "CH11.R10", "kind": "condition", "rule": "If the LTF and HTF answers agree, you are seeing one fractal event at two scales (high confidence). If they disagree, the lower timeframe is noise inside an unfinished higher-timeframe step.", "citation": "Ch11 s1.2 fractal reading procedure"},
+        {"id": "CH11.R11", "kind": "condition", "rule": "Never evaluate a setup in isolation; locate it inside the fractal sequence first. The fractal is the map; the setup is a single street on it.", "citation": "Ch11 s1.2 fractal reading procedure"},
+        {"id": "CH11.R12", "kind": "process", "rule": "Ask WHY before any trade: which structure is being built? What does the market want here? Which timeframe is driving? Which timeframe's spark is lighting the move?", "citation": "Ch11 s1.1 core rules"}
+      ]
+    }
+  },
+
+  "entry_models": {
+    "note": "The five ranked POI entry models from Chapter 6, with their exact trigger rules and quoted probabilities.",
+    "M1_idm_sweep_ifsc": {
+      "name": "Model 1: IDM Sweep (IFSC candle)",
+      "trigger": "An IFSC candle sweeps the first left swing (IDM) with a BODY CLOSE beyond it and closes back on the trend side.",
+      "probabilities": {
+        "unmitigated_zones_remaining": 0.50,
+        "no_unmitigated_zones_remaining": 0.95,
+        "htf_30m_idm_sweep": 0.80,
+        "ltf_structure_confirms": 0.90
+      },
+      "invalidation": "Body close continuing through the IDM against the trend (the sweep failed to reverse).",
+      "target": "The higher high (or the FVG just below it)."
+    },
+    "M2_first_order_block": {
+      "name": "Model 2: First Order Block (Demand/Supply)",
+      "trigger": "Price body-closes the WRONG way past the IDM (cancelling Model 1); wait for the next candle to tap the FIRST order block below the IDM (demand in an uptrend / supply above the IDM in a downtrend) and enter on the WICK REJECTION.",
+      "probabilities": {"any_structure": 0.80, "no_ob_below": 0.95},
+      "invalidation": "Body close through the first order block against the trade.",
+      "target": "The BOS."
+    },
+    "M3_htf_poi_ltf_mss": {
+      "name": "Model 3: HTF POI rejection + LTF MSS",
+      "trigger": "The HTF POI candle takes rejection; drop to the LTF (1m); wait for the market structure shift (MSS/CHoCH) plus an LTF FVG; enter on the LTF FVG tap. SL beyond the HTF POI.",
+      "probabilities": {"quoted": "high (HTF value plus LTF confirmation)"},
+      "invalidation": "Body close beyond the HTF POI.",
+      "target": "The HTF BOS."
+    },
+    "M4_extreme_order_block": {
+      "name": "Model 4: Extreme Order Block",
+      "trigger": "Multiple order blocks are stacked; the FIRST gets broken (it was the trap); use the EXTREME order block nearest the CHoCH point.",
+      "invalidation": "The extreme OB is also broken (then Model 5 applies).",
+      "target": "The first FVG / first OB in the direction of the CHoCH."
+    },
+    "M5_choch_sweep": {
+      "name": "Model 5: CHoCH Sweep",
+      "trigger": "Price does NOT respect the extreme OB but SWEEPS the CHoCH with a BODY CLOSE; enter.",
+      "probabilities": {"quoted": 0.90},
+      "invalidation": "No body close at the CHoCH (then only a liquidity grab, not a CHoCH).",
+      "target": "The first FVG / first OB (like the BOS model)."
+    },
+    "ranking_note": "Do not take the engineering/extreme-liquidity swing just before the extreme POI; it is the trap. Only three places: the first POI, one more, and the extreme POI."
+  },
+
+  "nse_ist_adaptations": {
+    "note": "Adaptations of the Chapter 10 session concepts to the Indian market (NSE 09:15-15:30 IST) using trader-alerts holiday and session logic, as mandated by the build.",
+    "session": {"open": "09:15", "close": "15:30", "pre_open": "09:00-09:15", "timezone": "Asia/Kolkata (IST, UTC+5:30, no daylight saving)"},
+    "killzones_ist": [
+      {"name": "Judas / Open", "start": "09:15", "end": "09:45", "purpose": "Opening manipulation; the Judas swing that runs the previous day's levels"},
+      {"name": "Morning Displacement", "start": "09:45", "end": "11:30", "purpose": "Primary expansion window"},
+      {"name": "Midday Trap", "start": "11:30", "end": "13:15", "purpose": "Low-momentum trap zone; avoid fresh entries"},
+      {"name": "Afternoon Displacement", "start": "13:15", "end": "14:45", "purpose": "Secondary expansion window"}
+    ],
+    "indian_opening_range_cbdr": {
+      "window": "09:15-09:30 IST",
+      "note": "The Indian opening range is the NSE equivalent of the forex CBDR: measure its high/low, then project +/-1 sigma, +/-2 sigma, +/-3 sigma to forecast HOD/LOD manipulation zones. Smaller range = more powerful. Apply only in the bias direction.",
+      "standard_divisions": ["sd1", "sd2", "sd3"],
+      "usual_reach": "sd1 and sd2; sd3 only on far POI or news days"
+    },
+    "ote_fib_levels": {"golden_pocket": [0.618, 0.705, 0.786], "support_levels": [0.5, -0.27, -0.62, -1.0]},
+    "timeframe_stack": {"htf": ["1D", "1H", "15m"], "mtf": ["15m"], "ltf": ["5m", "1m"]},
+    "analysis_order": "Monthly -> Weekly -> Daily -> 1H -> 15m -> 5m -> 1m; never the reverse (Ch9 R07).",
+    "holidays": "All NSE trading holidays are supplied by trader-alerts (tests/fixtures carry the 2026 list)."
+  },
+
+  "invalidations_master": [
+    "Body close through a POI/OB/zone against the trade invalidates it; a wick does not (Ch1).",
+    "Body close beyond a block's 50 percent mean threshold against the trade invalidates the block (Ch7).",
+    "BOS/CHoCH are only valid on body close; wick-only breaches are liquidity sweeps (Ch3).",
+    "ITL broken while bias is up (or ITH while bias is down) means the bias has changed (Ch8).",
+    "Bias invalidated by OHLC/OLHC pattern contradiction or dealing-range extreme broken against it (Ch9).",
+    "CBDR invalid when price moves against the bias; forget it (Ch10).",
+    "An FVG where first high and third low meet is not an FVG (Ch4).",
+    "Already-tapped order flow has nothing left; never trade it (Ch4)."
+  ],
+
+  "synthesis": {
+    "dependency_chain": ["Liquidity", "Market Structure", "Bias", "Fractal"],
+    "chain_rule": "Without liquidity, market structure is not possible; without market structure, bias is not possible; without bias, fractal is not possible; without fractal, none of this is possible (Ch11 R01).",
+    "four_questions": [
+      "Which liquidity was swept?",
+      "Did displacement follow?",
+      "Did structure shift (BOS/CHoCH)?",
+      "Which POI is pending and what is the destination?"
+    ],
+    "spark_and_payload": "Watch the LTF for the spark (sweep + displacement + micro-shift at a key level); hold the HTF map for the payload (the target POI/destination from the bias). When spark and payload align, that is the strand of the fractal currently unfolding (Ch11 R07).",
+    "three_bs_checklist": ["Liquidity taken?", "Imbalance rebalanced?", "MSS done?"],
+    "workflow": "Liquidity -> Structure -> Bias -> Fractal -> Entry. LTF spark inside HTF POI, with the destination known."
+  }
+}

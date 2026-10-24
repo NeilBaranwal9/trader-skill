@@ -1,0 +1,43 @@
+{
+  "chart": {
+    "result": [
+      {
+        "meta": {
+          "symbol": "HDFCBANK.NS",
+          "regularMarketPrice": 1800.0,
+          "previousClose": 1794.0,
+          "regularMarketTime": 1792576800,
+          "regularMarketDayHigh": 1810.0,
+          "regularMarketDayLow": 1788.0,
+          "currency": "INR",
+          "exchangeName": "NSE"
+        },
+        "timestamp": [
+          1792576800
+        ],
+        "indicators": {
+          "quote": [
+            {
+              "open": [
+                1796.0
+              ],
+              "close": [
+                1800.0
+              ],
+              "high": [
+                1810.0
+              ],
+              "low": [
+                1788.0
+              ],
+              "volume": [
+                100000
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "error": null
+  }
+}

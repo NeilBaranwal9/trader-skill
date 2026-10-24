@@ -1,0 +1,19 @@
+{
+  "note": "Well-known Indian investors, family offices and institutions whose large trades appear in NSE bulk and block deal data. India has no 13F: full portfolios are not public, so 'clients' are the settlement client names their trades clear under on the exchange; add your own rows. Deal rows are matched case-insensitively by substring, so keep the patterns distinctive.",
+  "verified": "2026-10-21",
+  "investors": [
+    {"name": "Radhakishan S Damani", "person": "Founder and promoter of DMart (Avenue Supermarts); investor in VST Industries, India Cements and more", "aliases": ["damani", "rk damani", "radhakishan damani", "d mart", "dmart"], "clients": ["DAMANI SECURITIES", "R K DAMANI", "DAMANI VENTURES"], "note": "Promoter holdings in DMart are in the shareholding pattern, not the deal tape."},
+    {"name": "Rekha R Jhunjhunwala and the Jhunjhunwala estate", "person": "Rakesh Jhunjhunwala's portfolio continues in his wife's name and the estate; historically Titan, Tata Motors, CRISIL, Metro Brands", "aliases": ["jhunjhunwala", "rekha jhunjhunwala", "rakesh jhunjhunwala", "rare enterprises", "big bull"], "clients": ["RARE ENTERPRISES", "REKHA R JHUNJHUNWALA", "JHUNJHUNWALA"]},
+    {"name": "Ashish Kacholia", "person": "Growth and mid-cap investor; co-founder of Hungama Digital, held Safari Industries, Shaily Engineering", "aliases": ["kacholia", "ashish kacholia", "big whale"], "clients": ["ASHISH KACHOLIA", "KACHOLIA"], "note": "Known as the 'Big Whale' of Indian mid-caps."},
+    {"name": "Mukul Mahesh Agrawal", "person": "High-conviction mid- and small-cap investor; held Vasa Dentic, Vipul Organics, Param Mobility", "aliases": ["mukul agrawal", "mukul mahesh agrawal"], "clients": ["MUKUL MAHESH AGRAWAL", "MUKUL AGRAWAL"]},
+    {"name": "Vijay Kedia", "person": "SMIL (Kedia Securities); long-term small-cap compounding: Atul Auto, Cera Sanitaryware, Ramco Systems", "aliases": ["kedia", "vijay kedia"], "clients": ["VIJAY LAXMINARAYAN KEDIA", "KEDIA SECURITIES", "SMIL"]},
+    {"name": "Mohnish Pabrai", "person": "Pabrai Investment Funds; famously the India-born disciple of the Buffett-Munger school", "aliases": ["pabrai", "mohnish pabrai", "dalal street llc"], "clients": ["DALAL STREET", "PABRAI"]},
+    {"name": "Azim Hashim Premji", "person": "Wipro promoter; the Premji family office invests publicly held capital", "aliases": ["premji", "azim premji"], "clients": ["PREMJILEE", "AZIM HASHIM PREMJI", "PREMZIC"]},
+    {"name": "SBI Mutual Fund", "person": "India's largest asset manager (SBI Funds Management)", "aliases": ["sbi mutual fund", "sbi funds", "sbi mf"], "clients": ["SBI MUTUAL FUND", "SBI FUNDS MANAGEMENT"], "note": "Institutional flows: large deals show basket trades, not a single stock view."},
+    {"name": "HDFC Mutual Fund", "person": "HDFC Asset Management Company", "aliases": ["hdfc mutual fund", "hdfc amc", "hdfc mf"], "clients": ["HDFC MUTUAL FUND", "HDFC AMC"]},
+    {"name": "ICICI Prudential Mutual Fund", "person": "ICICI Prudential Asset Management", "aliases": ["icici mutual fund", "icici prudential", "icici pru"], "clients": ["ICICI PRUDENTIAL MUTUAL FUND", "ICICI PRUDENTIAL"]},
+    {"name": "Nippon India Mutual Fund", "person": "Nippon Life India Asset Management", "aliases": ["nippon", "nippon india mutual fund", "reliance mf"], "clients": ["NIPPON LIFE INDIA", "NIPPON INDIA MUTUAL FUND"]},
+    {"name": "Kotak Mahindra Mutual Fund", "person": "Kotak Mahindra Asset Management", "aliases": ["kotak mutual fund", "kotak mf"], "clients": ["KOTAK MAHINDRA MUTUAL FUND", "KOTAK MF"]},
+    {"name": "LIC of India", "person": "Life Insurance Corporation, the largest domestic institutional holder", "aliases": ["lic", "life insurance corporation"], "clients": ["LIFE INSURANCE CORPORATION", "LIC OF INDIA"]}
+  ]
+}

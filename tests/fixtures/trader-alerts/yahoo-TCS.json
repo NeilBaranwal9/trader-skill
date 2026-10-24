@@ -1,0 +1,43 @@
+{
+  "chart": {
+    "result": [
+      {
+        "meta": {
+          "symbol": "TCS.NS",
+          "regularMarketPrice": 4100.0,
+          "previousClose": 4098.4,
+          "regularMarketTime": 1792576800,
+          "regularMarketDayHigh": 4120.0,
+          "regularMarketDayLow": 4080.0,
+          "currency": "INR",
+          "exchangeName": "NSE"
+        },
+        "timestamp": [
+          1792576800
+        ],
+        "indicators": {
+          "quote": [
+            {
+              "open": [
+                4099.0
+              ],
+              "close": [
+                4100.0
+              ],
+              "high": [
+                4120.0
+              ],
+              "low": [
+                4080.0
+              ],
+              "volume": [
+                100000
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "error": null
+  }
+}

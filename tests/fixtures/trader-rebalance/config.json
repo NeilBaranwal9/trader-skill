@@ -1,0 +1,9 @@
+{
+  "cash_buffer_pct": 10,
+  "max_position_pct": 25,
+  "max_order_inr": 200000,
+  "min_order_inr": 500,
+  "rebalance_band_pct": 5,
+  "exchange": "NSE",
+  "paper": true
+}

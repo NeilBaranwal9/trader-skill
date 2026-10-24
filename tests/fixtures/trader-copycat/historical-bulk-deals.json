@@ -1,0 +1,11 @@
+{
+  "data": [
+    {"symbol": "RELIANCE", "series": "EQ", "date": "08-Oct-2026", "clientName": "DAMANI SECURITIES AND FINANCE PVT LTD", "isBuyer": true, "isSeller": false, "quantity": 1600, "wap": 2480.50, "value": 3968800.00},
+    {"symbol": "TCS", "series": "EQ", "date": "08-Oct-2026", "clientName": "DAMANI SECURITIES AND FINANCE PVT LTD", "isBuyer": true, "isSeller": false, "quantity": 566, "wap": 4100.00, "value": 2320600.00},
+    {"symbol": "HDFCBANK", "series": "EQ", "date": "05-Oct-2026", "clientName": "DAMANI SECURITIES AND FINANCE PVT LTD", "isBuyer": true, "isSeller": false, "quantity": 2500, "wap": 1680.00, "value": 4200000.00},
+    {"symbol": "ICICIBANK", "series": "EQ", "date": "05-Oct-2026", "clientName": "DAMANI SECURITIES AND FINANCE PVT LTD", "isBuyer": true, "isSeller": false, "quantity": 2000, "wap": 1050.00, "value": 2100000.00},
+    {"symbol": "INFY", "series": "EQ", "date": "01-Oct-2026", "clientName": "DAMANI SECURITIES AND FINANCE PVT LTD", "isBuyer": true, "isSeller": false, "quantity": 500, "wap": 1600.00, "value": 800000.00},
+    {"symbol": "TITAN", "series": "EQ", "date": "01-Oct-2026", "clientName": "MUKUL MAHESH AGRAWAL", "isBuyer": true, "isSeller": false, "quantity": 500, "wap": 3350.00, "value": 1675000.00},
+    {"symbol": "TCS", "series": "EQ", "date": "01-Oct-2026", "clientName": "RARE ENTERPRISES", "isBuyer": false, "isSeller": true, "quantity": 300, "wap": 4100.00, "value": 1230000.00}
+  ]
+}

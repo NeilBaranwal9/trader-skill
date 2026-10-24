@@ -1,0 +1,76 @@
+{
+  "as_of": "2026-10-21",
+  "unit": "INR",
+  "companies": [
+    {
+      "ticker": "HDFCBANK",
+      "name": "HDFC Bank Limited",
+      "period_end": "2026-09-30",
+      "revenue_ttm": 3345000000000.0,
+      "net_income_ttm": 700000000000.0,
+      "eps_ttm": 91.5,
+      "revenue_growth_yoy": 7.6,
+      "eps_growth_yoy": 9.8,
+      "net_income_growth_yoy": 9.8,
+      "operating_margin": 42.0,
+      "net_margin": 21.2,
+      "source": "NSE quarterly results"
+    },
+    {
+      "ticker": "ICICIBANK",
+      "name": "ICICI Bank Limited",
+      "period_end": "2026-09-30",
+      "revenue_ttm": 1830000000000.0,
+      "net_income_ttm": 464000000000.0,
+      "eps_ttm": 65.5,
+      "revenue_growth_yoy": 10.6,
+      "eps_growth_yoy": 7.3,
+      "net_income_growth_yoy": 7.5,
+      "operating_margin": 43.0,
+      "net_margin": 24.5,
+      "source": "NSE quarterly results"
+    },
+    {
+      "ticker": "INFY",
+      "name": "INFY",
+      "period_end": "2026-09-30",
+      "revenue_ttm": 1582000000000.0,
+      "net_income_ttm": 266000000000.0,
+      "eps_ttm": 64.7,
+      "revenue_growth_yoy": 6.9,
+      "eps_growth_yoy": 7.8,
+      "net_income_growth_yoy": 7.9,
+      "operating_margin": 25.0,
+      "net_margin": 16.9,
+      "source": "Screener.in"
+    },
+    {
+      "ticker": "RELIANCE",
+      "name": "Reliance Industries Limited",
+      "period_end": "2026-09-30",
+      "revenue_ttm": 9941000000000.0,
+      "net_income_ttm": 762000000000.0,
+      "eps_ttm": 56.3,
+      "revenue_growth_yoy": 16.5,
+      "eps_growth_yoy": 16.2,
+      "net_income_growth_yoy": 16.5,
+      "operating_margin": 18.0,
+      "net_margin": 8.1,
+      "source": "NSE quarterly results"
+    },
+    {
+      "ticker": "TCS",
+      "name": "Tata Consultancy Services Limited",
+      "period_end": "2026-09-30",
+      "revenue_ttm": 2528000000000.0,
+      "net_income_ttm": 483000000000.0,
+      "eps_ttm": 132.1,
+      "revenue_growth_yoy": 7.7,
+      "eps_growth_yoy": 3.4,
+      "net_income_growth_yoy": 3.4,
+      "operating_margin": 26.5,
+      "net_margin": 18.8,
+      "source": "NSE quarterly results"
+    }
+  ]
+}

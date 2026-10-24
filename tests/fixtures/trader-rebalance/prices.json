@@ -1,0 +1,11 @@
+{
+  "as_of": "2026-10-21T10:00:00Z",
+  "source": "nse",
+  "prices": {
+    "RELIANCE": 2500.0,
+    "TCS": 4100.0,
+    "HDFCBANK": 1800.0,
+    "INFY": 1600.0,
+    "ICICIBANK": 1100.0
+  }
+}

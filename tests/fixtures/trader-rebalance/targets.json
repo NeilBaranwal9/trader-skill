@@ -1,0 +1,60 @@
+{
+  "source": "NSE bulk and block deals, net accumulation for Radhakishan S Damani, 2026-09-21 to 2026-10-21",
+  "as_of": "2026-10-21",
+  "investor": "Radhakishan S Damani",
+  "method": "top 5 net buys by value, renormalised to 100",
+  "weights": [
+    {
+      "ticker": "RELIANCE",
+      "name": "Reliance Industries",
+      "weight": 34.1,
+      "pct_of_net_buys": 34.1,
+      "value_inr": 7968800.0,
+      "shares": 3200
+    },
+    {
+      "ticker": "TCS",
+      "name": "Tata Consultancy Services",
+      "weight": 23.97,
+      "pct_of_net_buys": 23.97,
+      "value_inr": 5600600.0,
+      "shares": 1366
+    },
+    {
+      "ticker": "HDFCBANK",
+      "name": "HDFC Bank",
+      "weight": 17.97,
+      "pct_of_net_buys": 17.97,
+      "value_inr": 4200000.0,
+      "shares": 2500
+    },
+    {
+      "ticker": "ICICIBANK",
+      "name": "ICICI Bank",
+      "weight": 13.69,
+      "pct_of_net_buys": 13.69,
+      "value_inr": 3200000.0,
+      "shares": 3000
+    },
+    {
+      "ticker": "INFY",
+      "name": "Infosys",
+      "weight": 10.27,
+      "pct_of_net_buys": 10.27,
+      "value_inr": 2400000.0,
+      "shares": 1500
+    }
+  ],
+  "skipped": [
+    {
+      "ticker": "VSTIND",
+      "why": "net seller in the window"
+    }
+  ],
+  "caveats": [
+    "India has no 13F: a bulk or block deal is one large trade, not a portfolio. The investor may have sold or added since, and anything below the reporting threshold is invisible.",
+    "Deals settle in the client entity's name, not the person's. The pattern of trades is public; the reason for them never is.",
+    "Shareholding patterns are quarterly (Regulation 31 of the SEBI LODR) and the large-deal tape is daily; neither is real time.",
+    "Education and tooling, not financial advice. Nothing here places an order."
+  ]
+}

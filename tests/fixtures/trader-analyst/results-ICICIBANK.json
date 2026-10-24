@@ -1,0 +1,70 @@
+{
+  "data": [
+    {
+      "symbol": "ICICIBANK",
+      "series": "EQ",
+      "audited": "U",
+      "companyName": "ICICI Bank Limited",
+      "bsPeriod": "Sep 2026",
+      "revenue": "47000.00",
+      "opm": "43.0",
+      "netProfit": "11500.00",
+      "eps": "16.20"
+    },
+    {
+      "symbol": "ICICIBANK",
+      "series": "EQ",
+      "audited": "U",
+      "companyName": "ICICI Bank Limited",
+      "bsPeriod": "Jun 2026",
+      "revenue": "46000.00",
+      "opm": "42.5",
+      "netProfit": "11200.00",
+      "eps": "15.80"
+    },
+    {
+      "symbol": "ICICIBANK",
+      "series": "EQ",
+      "audited": "U",
+      "companyName": "ICICI Bank Limited",
+      "bsPeriod": "Mar 2026",
+      "revenue": "45500.00",
+      "opm": "42.0",
+      "netProfit": "12300.00",
+      "eps": "17.40"
+    },
+    {
+      "symbol": "ICICIBANK",
+      "series": "EQ",
+      "audited": "U",
+      "companyName": "ICICI Bank Limited",
+      "bsPeriod": "Dec 2025",
+      "revenue": "44500.00",
+      "opm": "41.5",
+      "netProfit": "11400.00",
+      "eps": "16.10"
+    },
+    {
+      "symbol": "ICICIBANK",
+      "series": "EQ",
+      "audited": "U",
+      "companyName": "ICICI Bank Limited",
+      "bsPeriod": "Sep 2025",
+      "revenue": "42500.00",
+      "opm": "41.0",
+      "netProfit": "10700.00",
+      "eps": "15.10"
+    },
+    {
+      "symbol": "ICICIBANK",
+      "series": "EQ",
+      "audited": "U",
+      "companyName": "ICICI Bank Limited",
+      "bsPeriod": "Jun 2025",
+      "revenue": "42000.00",
+      "opm": "40.5",
+      "netProfit": "10300.00",
+      "eps": "14.50"
+    }
+  ]
+}

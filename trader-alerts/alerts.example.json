@@ -1,0 +1,9 @@
+{
+  "rules": [
+    {"id": "opening-bell", "type": "opening_bell"},
+    {"id": "reliance-above-2800", "symbol": "RELIANCE", "type": "above", "price": 2800},
+    {"id": "tcs-stop-3800", "symbol": "TCS", "type": "stop", "price": 3800, "note": "my stop"},
+    {"id": "infy-move-3", "symbol": "INFY", "type": "pct_move", "pct": 3},
+    {"id": "hdfcbank-dip-1700", "symbol": "HDFCBANK", "type": "below", "price": 1700, "rearm": true}
+  ]
+}
