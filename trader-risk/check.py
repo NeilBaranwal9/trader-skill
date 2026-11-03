@@ -367,6 +367,146 @@ def report(res):
     return "\n".join(lines)
 
 
+# ================================================================ CRYPTO MODE RISK GATES
+
+CRYPTO_TAKER_FEE = 0.001
+CRYPTO_ROUND_TRIP_FEE = 0.002
+MIN_STOP_DISTANCE_PCT = 0.006
+MIN_NET_RR = 2.0
+MIN_TP_PCT = 0.012
+COOLDOWN_MINUTES = 30
+EXTENDED_COOLDOWN_MINUTES = 60
+MAX_ALT_POSITIONS = 2
+MAX_BTC_POSITIONS = 1
+MAX_CRYPTO_POSITIONS = 3
+MAX_CRYPTO_ALLOCATION_PCT = 0.20
+MAX_CRYPTO_RISK_PCT = 0.010
+SESSION_DRAWDOWN_CIRCUIT_BREAKER = 0.025
+CONSECUTIVE_LOSS_CIRCUIT_BREAKER = 4
+CIRCUIT_BREAKER_PAUSE_MINUTES = 60
+BREAKEVEN_RATCHET_R_MULTIPLE = 1.0
+BREAKEVEN_FEE_BUFFER = 1.0025
+
+
+class CooldownTracker:
+    """Per-symbol sell cooldown: 30 minutes after any sell, 60 minutes
+    after 2 consecutive losses. Prevents same-cycle/next-cycle rebuy churn."""
+
+    def __init__(self):
+        self.last_sell = {}
+        self.consecutive_losses = {}
+
+    def record_sell(self, symbol, was_loss):
+        self.last_sell[symbol] = datetime.datetime.now()
+        if was_loss:
+            self.consecutive_losses[symbol] = self.consecutive_losses.get(symbol, 0) + 1
+        else:
+            self.consecutive_losses[symbol] = 0
+
+    def is_cooled_down(self, symbol):
+        last = self.last_sell.get(symbol)
+        if last is None:
+            return True
+        minutes = (datetime.datetime.now() - last).total_seconds() / 60
+        losses = self.consecutive_losses.get(symbol, 0)
+        required = (EXTENDED_COOLDOWN_MINUTES if losses >= 2 else COOLDOWN_MINUTES)
+        return minutes >= required
+
+    def minutes_remaining(self, symbol):
+        last = self.last_sell.get(symbol)
+        if last is None:
+            return 0
+        minutes = (datetime.datetime.now() - last).total_seconds() / 60
+        losses = self.consecutive_losses.get(symbol, 0)
+        required = (EXTENDED_COOLDOWN_MINUTES if losses >= 2 else COOLDOWN_MINUTES)
+        return max(0, required - minutes)
+
+
+def check_crypto_fee_gates(entry_price, sl_price, tp_price):
+    """Fee-aware minimum R:R and stop distance gate for crypto.
+    Returns (passed, reasons). Rejects if:
+    - stop distance < 0.60% (noise wicks it out)
+    - net R:R after 0.20% round-trip fees < 2.0
+    - TP target < 1.20% (doesn't clear fees)"""
+    reasons = []
+    if entry_price <= 0 or sl_price <= 0 or tp_price <= 0:
+        return False, ["invalid price levels"]
+
+    stop_distance = abs(entry_price - sl_price)
+    stop_pct = stop_distance / entry_price
+    if stop_pct < MIN_STOP_DISTANCE_PCT:
+        reasons.append("stop distance %.3f%% < %.2f%% minimum (noise protection)" % (
+            stop_pct * 100, MIN_STOP_DISTANCE_PCT * 100))
+
+    reward_distance = abs(tp_price - entry_price)
+    tp_pct = reward_distance / entry_price
+    if tp_pct < MIN_TP_PCT:
+        reasons.append("TP target %.3f%% < %.2f%% minimum (fee protection)" % (
+            tp_pct * 100, MIN_TP_PCT * 100))
+
+    net_profit = reward_distance - (entry_price * CRYPTO_ROUND_TRIP_FEE)
+    net_loss = stop_distance + (entry_price * CRYPTO_ROUND_TRIP_FEE)
+    if net_loss > 0:
+        net_rr = net_profit / net_loss
+        if net_rr < MIN_NET_RR:
+            reasons.append("net R:R %.2f < %.1f after 0.20%% round-trip fees" % (
+                net_rr, MIN_NET_RR))
+    else:
+        reasons.append("net loss is zero or negative")
+
+    return len(reasons) == 0, reasons
+
+
+def check_correlated_exposure(open_positions, new_symbol):
+    """Max 2 concurrent altcoin positions + 1 BTC (3 total).
+    Returns (passed, reason)."""
+    btc_count = sum(1 for s in open_positions if "BTC" in s.upper())
+    alt_count = sum(1 for s in open_positions if "BTC" not in s.upper())
+
+    if len(open_positions) >= MAX_CRYPTO_POSITIONS:
+        return False, "max %d concurrent crypto positions" % MAX_CRYPTO_POSITIONS
+    if "BTC" in new_symbol.upper():
+        if btc_count >= MAX_BTC_POSITIONS:
+            return False, "max %d BTC position(s)" % MAX_BTC_POSITIONS
+    else:
+        if alt_count >= MAX_ALT_POSITIONS:
+            return False, "max %d concurrent altcoin positions (correlation cap)" % MAX_ALT_POSITIONS
+    return True, ""
+
+
+def check_session_circuit_breaker(session_drawdown_pct, consecutive_losses):
+    """Pause new entries if drawdown >= 2.5% or 4 consecutive losses."""
+    reasons = []
+    if session_drawdown_pct >= SESSION_DRAWDOWN_CIRCUIT_BREAKER:
+        reasons.append("session drawdown %.2f%% >= %.1f%% circuit breaker" % (
+            session_drawdown_pct * 100, SESSION_DRAWDOWN_CIRCUIT_BREAKER * 100))
+    if consecutive_losses >= CONSECUTIVE_LOSS_CIRCUIT_BREAKER:
+        reasons.append("%d consecutive losses >= %d circuit breaker" % (
+            consecutive_losses, CONSECUTIVE_LOSS_CIRCUIT_BREAKER))
+    return len(reasons) == 0, reasons
+
+
+def compute_breakeven_ratchet(entry_price, current_price, current_sl, direction="long"):
+    """Once +1.0R profit is reached (net of fees), move SL to breakeven+fees.
+    Returns (new_sl, ratcheted) or (current_sl, False)."""
+    risk = abs(entry_price - current_sl)
+    if risk <= 0:
+        return current_sl, False
+    if direction == "long":
+        profit = current_price - entry_price
+        if profit >= risk * BREAKEVEN_RATCHET_R_MULTIPLE:
+            new_sl = entry_price * BREAKEVEN_FEE_BUFFER
+            if new_sl > current_sl:
+                return round(new_sl, 2), True
+    else:
+        profit = entry_price - current_price
+        if profit >= risk * BREAKEVEN_RATCHET_R_MULTIPLE:
+            new_sl = entry_price / BREAKEVEN_FEE_BUFFER
+            if new_sl < current_sl:
+                return round(new_sl, 2), True
+    return current_sl, False
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Check proposed orders against your "
                                              "limits (trader-risk).")

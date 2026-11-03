@@ -153,9 +153,17 @@ def compute_rr(entry, sl, tp1, tp2, direction):
             "risk_inr": round(risk, 2)}
 
 
-def decide(state, kronos_probs=None, self_test=None, current_price=None):
+def decide(state, kronos_probs=None, self_test=None, current_price=None,
+           market="equity", btc_regime=None):
     """The core decision: BUY_LIMIT, SELL_LIMIT, WAIT_FOR_IDM_SWEEP,
-    WAIT_FOR_LTF_MSS, or AVOID. Grounded in the Playbook rules."""
+    WAIT_FOR_LTF_MSS, or AVOID. Grounded in the Playbook rules.
+
+    When market == 'crypto', additionally applies:
+    - BTC Macro Regime Gate: vetoes all altcoin BUY signals if BTC
+      1H and 15m are both bearish (reason='BTC_MACRO_BEARISH_GATE_VETO').
+    - Kronos+SMC Confluence: only emit BUY when BOTH SMC confirms an
+      entry model AND Kronos shows prob_up >= 0.55 with
+      p50_target > entry_price * 1.006."""
     trend = state["structure"]["trend"]
     idm_active = state["structure"].get("idm_active")
     idm_swept = state["structure"].get("idm_swept", False)
@@ -218,8 +226,37 @@ def decide(state, kronos_probs=None, self_test=None, current_price=None):
             recommendation = "WAIT_FOR_LTF_MSS"
             reasoning.append("3 B's aligned but no entry model currently active (Ch 6).")
 
-    # Kronos confirmation (when available)
-    if kronos_probs and recommendation in ("BUY_LIMIT", "SELL_LIMIT"):
+    # --- CRYPTO MODE ADDITIONAL GATES ---
+    if market == "crypto" and recommendation in ("BUY_LIMIT",):
+        # Gate 1: BTC Macro Regime Gate
+        if btc_regime and btc_regime.get("bearish"):
+            recommendation = "AVOID"
+            reasoning.append("BTC_MACRO_BEARISH_GATE_VETO: BTC 1H trend is %s, "
+                             "15m trend is %s. All altcoin buys vetoed." % (
+                                 btc_regime.get("btc_1h_trend", "?"),
+                                 btc_regime.get("btc_15m_trend", "?")))
+
+        # Gate 2: Kronos + SMC Confluence
+        if recommendation == "BUY_LIMIT" and kronos_probs:
+            prob_up = kronos_probs.get("prob_up", 0)
+            p50 = kronos_probs.get("p50", 0)
+            entry = current_price or 0
+            if prob_up < 0.55:
+                recommendation = "WAIT_FOR_LTF_MSS"
+                reasoning.append("Kronos prob_up %.1f%% < 55%% threshold; "
+                                 "confluence not met (Monte Carlo)." % (prob_up * 100))
+            elif entry > 0 and p50 < entry * 1.006:
+                recommendation = "WAIT_FOR_LTF_MSS"
+                reasoning.append("Kronos p50 %s < entry*1.006 %s; "
+                                 "target doesn't clear fees (Monte Carlo)." % (
+                                     inr(p50), inr(entry * 1.006)))
+            else:
+                reasoning.append("Kronos confirms: prob_up %.1f%%, p50 %s "
+                                 "(Monte Carlo confluence met)." % (
+                                     prob_up * 100, inr(p50)))
+
+    # Kronos confirmation (when available, both markets)
+    if kronos_probs and recommendation in ("BUY_LIMIT", "SELL_LIMIT") and market == "equity":
         win_p = kronos_probs.get("win_prob_tp1", 0)
         hunt_p = kronos_probs.get("stop_hunt_prob", 0)
         if win_p < 0.40:
@@ -250,15 +287,51 @@ def decide(state, kronos_probs=None, self_test=None, current_price=None):
 
 # ---------------------------------------------------------------- inspect
 
-def inspect(symbol, budget=None, use_kronos=True, interval="5m"):
-    """The full unified intelligence packet for one symbol."""
+def check_btc_macro_regime():
+    """Evaluate BTC on 1H and 15m to determine if the macro regime is bearish.
+    Returns dict with btc_1h_trend, btc_15m_trend, bearish (bool)."""
+    try:
+        from trader_india_utils import fetch_crypto_ohlcv, get_closed_candles
+        htf = fetch_crypto_ohlcv("BTC-INR", "1h", 200)
+        ltf = fetch_crypto_ohlcv("BTC-INR", "15m", 200)
+        if not HAS_SMC or len(htf) < 20 or len(ltf) < 20:
+            return {"bearish": False, "btc_1h_trend": "?", "btc_15m_trend": "?"}
+        closed_htf = get_closed_candles(htf)
+        closed_ltf = get_closed_candles(ltf)
+        if HAS_SMC:
+            h_state = smc.analyze(closed_htf, market="crypto")
+            l_state = smc.analyze(closed_ltf, market="crypto")
+            h_trend = h_state["structure"]["trend"]
+            l_trend = l_state["structure"]["trend"]
+            bearish = (h_trend == "down" and l_trend == "down")
+            return {"bearish": bearish, "btc_1h_trend": h_trend,
+                    "btc_15m_trend": l_trend}
+    except Exception:
+        pass
+    return {"bearish": False, "btc_1h_trend": "?", "btc_15m_trend": "?"}
+
+
+def inspect(symbol, budget=None, use_kronos=True, interval="5m", market="equity"):
+    """The full unified intelligence packet for one symbol.
+    market == 'equity': the existing NSE pipeline.
+    market == 'crypto': skips equity-only skills, applies BTC gate and
+    Kronos+SMC confluence."""
     symbol = symbol.upper().replace(".NS", "")
+    if market == "crypto":
+        symbol = symbol.upper()
     result = {"symbol": symbol,
+              "market": market,
               "timestamp": _dt.datetime.now().replace(microsecond=0).isoformat()}
 
     # 1. Fetch candles
     try:
-        candles = fetch_candles(symbol, interval=interval)
+        if market == "crypto":
+            from trader_india_utils import fetch_crypto_ohlcv, get_closed_candles
+            raw_candles = fetch_crypto_ohlcv(symbol, interval, 500)
+            closed_candles = get_closed_candles(raw_candles)
+            candles = closed_candles if len(closed_candles) >= 10 else raw_candles
+        else:
+            candles = fetch_candles(symbol, interval=interval)
     except Exception as exc:
         raise BrainError("could not fetch data for %s: %s" % (symbol, exc))
     result["candle_count"] = len(candles)
@@ -267,7 +340,7 @@ def inspect(symbol, budget=None, use_kronos=True, interval="5m"):
     # 2. SMC Playbook analysis (trader-smc)
     smc_state = None
     if HAS_SMC and len(candles) >= 10:
-        smc_state = smc.analyze(candles)
+        smc_state = smc.analyze(candles, market=market)
         result["structure"] = {
             "trend": smc_state["structure"]["trend"],
             "idm_active": smc_state["structure"]["idm_active"],
@@ -306,15 +379,26 @@ def inspect(symbol, budget=None, use_kronos=True, interval="5m"):
             except Exception as exc:
                 result["kronos_error"] = str(exc)
 
-    # 4. Institutional footprint (trader-copycat, trader-pelosi, trader-news)
-    result["institutional"] = get_institutional_footprint(symbol)
+    # 4. Institutional footprint (skip equity-only skills in crypto mode)
+    if market == "crypto":
+        result["institutional"] = {"symbol": symbol, "sources": [
+            "trader-smc (active)", "trader-kronos (active)",
+            "trader-copycat (SKIPPED: equity-only)",
+            "trader-pelosi (SKIPPED: equity-only)",
+            "trader-news (SKIPPED: equity-only)"]}
+        btc_regime = check_btc_macro_regime()
+        result["btc_regime"] = btc_regime
+    else:
+        result["institutional"] = get_institutional_footprint(symbol)
+        btc_regime = None
 
     # 5. Self-test track record (trader-orchestrator)
     result["self_test"] = get_self_test_record(symbol)
 
     # 6. The decision
     decision = decide(smc_state, kronos_probs, result.get("self_test"),
-                      result.get("last_price"))
+                      result.get("last_price"), market=market,
+                      btc_regime=btc_regime)
     result["decision"] = decision
 
     # 7. Execution blueprint (exact prices)
@@ -473,9 +557,11 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd")
 
     p = sub.add_parser("inspect", help="Full analysis and recommendation for a symbol")
-    p.add_argument("symbol", help="NSE symbol, e.g. RELIANCE")
+    p.add_argument("symbol", help="NSE symbol or crypto pair (e.g. RELIANCE or BTC-INR)")
     p.add_argument("--budget", type=float, help="position budget in INR")
     p.add_argument("--interval", default="5m")
+    p.add_argument("--market", default="equity", choices=["equity", "crypto"],
+                   help="market mode: equity (NSE default) or crypto (24/7)")
     p.add_argument("--no-kronos", action="store_true")
 
     p = sub.add_parser("selftest", help="Show the self-test performance record")
@@ -490,7 +576,8 @@ def main(argv=None):
         try:
             result = inspect(args.symbol, budget=args.budget,
                              use_kronos=not args.no_kronos,
-                             interval=args.interval)
+                             interval=args.interval,
+                             market=args.market)
         except BrainError as exc:
             print("brain: %s" % exc, file=sys.stderr)
             return 2

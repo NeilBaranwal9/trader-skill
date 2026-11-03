@@ -627,8 +627,13 @@ def check_three_bs(structure, fvgs, blocks):
 
 # ---------------------------------------------------------------- Ch 6: Entry Models
 
-def detect_entry_models(candles, structure, fvgs, blocks, liquidity, dealing_range):
-    """CH06: Detect active entry models M1-M5."""
+def detect_entry_models(candles, structure, fvgs, blocks, liquidity, dealing_range,
+                        market="equity"):
+    """CH06: Detect active entry models M1-M5.
+
+    When market == 'crypto', M2 (First OB) and M4 (Extreme OB) are NOT
+    triggered on a mere touch; they require LTF (5m) displacement
+    confirmation (a bullish rejection candle after tapping the OB)."""
     models = []
     trend = structure.get("trend")
     idm = structure.get("idm_active")
@@ -653,21 +658,38 @@ def detect_entry_models(candles, structure, fvgs, blocks, liquidity, dealing_ran
     first_ob = next((b for b in blocks if b.get("is_first") and not b.get("mitigated")), None)
     if first_ob:
         direction = first_ob["direction"]
+        touched = False
         if direction == "bullish" and last_c["low"] <= first_ob["proximal"]:
-            m2 = {"model": "M2_FIRST_OB", "trigger": "Price tapped first OB",
-                  "probability": 0.80, "ob": first_ob}
-            models.append(m2)
+            touched = True
         elif direction == "bearish" and last_c["high"] >= first_ob["proximal"]:
-            m2 = {"model": "M2_FIRST_OB", "trigger": "Price tapped first OB",
-                  "probability": 0.80, "ob": first_ob}
-            models.append(m2)
+            touched = True
+        if touched:
+            if market == "crypto" and direction == "bullish":
+                if _has_ltf_bullish_displacement(candles, first_ob):
+                    m2 = {"model": "M2_FIRST_OB",
+                          "trigger": "Price tapped first OB + LTF displacement confirmed",
+                          "probability": 0.80, "ob": first_ob,
+                          "ltf_confirmed": True}
+                    models.append(m2)
+            else:
+                m2 = {"model": "M2_FIRST_OB", "trigger": "Price tapped first OB",
+                      "probability": 0.80, "ob": first_ob}
+                models.append(m2)
 
     # M4: Extreme Order Block (the last/most extreme OB)
     extreme_ob = next((b for b in blocks if b.get("is_extreme") and not b.get("mitigated")), None)
     if extreme_ob:
-        m4 = {"model": "M4_EXTREME_OB", "trigger": "Price at extreme OB",
-              "probability": None, "ob": extreme_ob}
-        models.append(m4)
+        if market == "crypto" and extreme_ob["direction"] == "bullish":
+            if _has_ltf_bullish_displacement(candles, extreme_ob):
+                m4 = {"model": "M4_EXTREME_OB",
+                      "trigger": "Price at extreme OB + LTF displacement confirmed",
+                      "probability": None, "ob": extreme_ob,
+                      "ltf_confirmed": True}
+                models.append(m4)
+        else:
+            m4 = {"model": "M4_EXTREME_OB", "trigger": "Price at extreme OB",
+                  "probability": None, "ob": extreme_ob}
+            models.append(m4)
 
     # M5: CHoCH Sweep (CHoCH was swept with a body close)
     choch_events = [e for e in structure.get("events", []) if e["type"] == "CHoCH"]
@@ -681,19 +703,90 @@ def detect_entry_models(candles, structure, fvgs, blocks, liquidity, dealing_ran
     return models
 
 
+def _has_ltf_bullish_displacement(candles, ob, lookback=5):
+    """Crypto Mode Rule Fix B: after tapping a 15m OB, the 5m closed candles
+    must print a bullish rejection/displacement (close > prev high, or a
+    bullish FVG with body close above the OB's 50% mean threshold)."""
+    recent = candles[-lookback:] if len(candles) >= lookback else candles
+    if len(recent) < 2:
+        return False
+    mt = ob.get("mt", ob.get("proximal", 0))
+
+    # Check 1: any recent closed candle body-closed above the previous high
+    for i in range(1, len(recent)):
+        if recent[i]["close"] > recent[i - 1]["high"] and recent[i]["close"] > recent[i]["open"]:
+            return True
+
+    # Check 2: a bullish FVG in the recent candles (BISI pattern)
+    for i in range(2, len(recent)):
+        if recent[i]["low"] > recent[i - 2]["high"]:
+            if recent[i]["close"] > mt:
+                return True
+
+    return False
+
+
+def is_structural_choch_exit(candles, entry_trend="up"):
+    """Crypto Mode Rule Fix C: a bearish CHoCH exit is ONLY valid if a
+    CLOSED candle body-closes below the structural swing low / OB low.
+    Never exit on a 1-minute or 5-minute minor internal dip."""
+    if not candles or len(candles) < 5:
+        return False
+
+    # Find the most recent significant swing low (structural, not minor)
+    window = candles[-30:] if len(candles) > 30 else candles
+    swing_lows = []
+    for i in range(2, len(window) - 2):
+        if (window[i]["low"] <= window[i - 1]["low"] and
+                window[i]["low"] <= window[i + 1]["low"] and
+                window[i]["low"] <= window[i - 2]["low"] and
+                window[i]["low"] <= window[i + 2]["low"]):
+            swing_lows.append(window[i]["low"])
+
+    # Fall back to the lowest low of the window if no clear swing lows found
+    if not swing_lows:
+        swing_lows = [min(c["low"] for c in window)]
+
+    # The most recent closed candle must BODY close below the last swing low
+    last_closed = candles[-2] if len(candles) >= 2 else candles[-1]
+    last_swing_low = swing_lows[-1]
+
+    # Body close: the candle's close must be below the swing low (not just a wick)
+    return last_closed["close"] < last_swing_low
+
+
 # ---------------------------------------------------------------- Full Analysis
 
-def analyze(candles, timestamps=None):
+def analyze(candles, timestamps=None, market="equity"):
     """Run the full 11-chapter playbook analysis on a list of candle dicts.
 
     Each candle dict must have: open, high, low, close (floats).
     Optional: volume, timestamp (datetime).
+
+    When market == 'crypto':
+      - Structural analysis (BOS, CHoCH, IDM, FVG, OB) runs on CLOSED
+        candles only (the last unclosed candle is stripped before analysis).
+      - M2/M4 entry models require LTF displacement confirmation.
+      - The live (unclosed) price is preserved for SL/TP checks.
+
     Returns the complete SMCChartState."""
     if len(candles) < 10:
         raise SMCEngineError("Need at least 10 candles; got %d" % len(candles))
 
+    # Crypto Rule Fix A: strip the unclosed candle for structural analysis
+    live_candle = None
+    if market == "crypto" and candles:
+        live_candle = candles[-1]
+        from trader_india_utils import get_closed_candles
+        closed = get_closed_candles(candles)
+        if len(closed) < 10:
+            closed = candles  # fall back if too few closed candles
+        structural_candles = closed
+    else:
+        structural_candles = candles
+
     # Merge inside-bar clusters (Ch 3)
-    merged = _merge_inside_bars(candles)
+    merged = _merge_inside_bars(structural_candles)
 
     # Ch 3: Structure mapping
     structure = map_structure(merged)
@@ -721,18 +814,28 @@ def analyze(candles, timestamps=None):
     three_bs = check_three_bs(structure, fvgs, blocks)
 
     # Ch 10: Killzone
-    active_kz = get_active_killzone(
-        timestamps[-1] if timestamps else (10, 0))
+    if market == "crypto":
+        from trader_india_utils import get_active_crypto_killzone
+        active_kz = get_active_crypto_killzone()
+    else:
+        active_kz = get_active_killzone(
+            timestamps[-1] if timestamps else (10, 0))
 
-    # Ch 10: Opening range CBDR
-    cbdr = compute_opening_range_cbdr(candles)
+    # Ch 10: Opening range CBDR (equity only)
+    cbdr = compute_opening_range_cbdr(structural_candles) if market == "equity" else None
 
-    # Ch 6: Entry models
+    # Ch 6: Entry models (market-aware: crypto adds LTF confirmation gate)
     entry_models = detect_entry_models(
-        merged, structure, fvgs, blocks, liquidity, dealing_range)
+        merged, structure, fvgs, blocks, liquidity, dealing_range,
+        market=market)
+
+    # Store the live price for SL/TP execution in crypto mode
+    live_price = live_candle["close"] if live_candle else structural_candles[-1]["close"]
 
     return {
         "candle_count": len(candles),
+        "market": market,
+        "live_price": live_price,
         "structure": {
             "trend": structure["trend"],
             "idm_active": structure["idm_active"],

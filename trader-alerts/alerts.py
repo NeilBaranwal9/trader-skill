@@ -163,6 +163,40 @@ def market_status(now_utc):
     return st
 
 
+def is_market_open(market="equity"):
+    """True if the market is open. Equity: NSE 09:15-15:30 IST Mon-Fri
+    minus NSE holidays. Crypto: always True (24/7)."""
+    if market == "crypto":
+        return True
+    return market_status(parse_now(None))["open"]
+
+
+CRYPTO_KILLZONES_IST = [
+    {"name": "ASIA_KZ", "start": (5, 30), "end": (8, 30)},
+    {"name": "LONDON_KZ", "start": (12, 30), "end": (15, 30)},
+    {"name": "NY_KZ", "start": (18, 0), "end": (21, 30)},
+]
+
+
+def get_crypto_killzone(now_ist=None):
+    """The active crypto killzone in IST, or None.
+    ASIA_KZ: 05:30-08:30, LONDON_KZ: 12:30-15:30, NY_KZ: 18:00-21:30.
+    Accepts a datetime, a (hour, minute) tuple, or None (uses now)."""
+    if now_ist is None:
+        now_ist = to_ist(parse_now(None))
+    if isinstance(now_ist, (tuple, list)):
+        h, m = now_ist[0], now_ist[1]
+    else:
+        h, m = now_ist.hour, now_ist.minute
+    now_min = h * 60 + m
+    for kz in CRYPTO_KILLZONES_IST:
+        start = kz["start"][0] * 60 + kz["start"][1]
+        end = kz["end"][0] * 60 + kz["end"][1]
+        if start <= now_min < end:
+            return kz["name"]
+    return None
+
+
 # ---------------------------------------------------------------- quotes
 
 def yahoo_url(sym, exchange="NSE"):

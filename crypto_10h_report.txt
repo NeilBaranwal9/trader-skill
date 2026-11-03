@@ -1,0 +1,75 @@
+======================================================================
+AUTONOMOUS 10-HOUR CRYPTO PAPER-TRADING REPORT
+======================================================================
+Session Start: 2026-10-24 16:13:58 IST
+Elapsed: 10:00:38 / 10 hours
+Status: FINAL
+
+--- EXECUTIVE SUMMARY ---
+Initial Balance:    100,000.00 INR
+Current Equity:     98,483.46 INR
+Cash Balance:       98,483.46 INR
+Open Positions:     0
+Net P&L:            -1,516.54 INR (-1.52%)
+Realized P&L:       -1,516.54 INR
+Total Fees Paid:    741.24 INR
+VDA Tax (30%):      0.00 INR
+Cess (4%):          0.00 INR
+Total Tax Liability: 0.00 INR
+Post-Tax P&L:       -1,516.54 INR
+TDS Tracked (1%):   3,702.34 INR
+
+--- STRATEGY METRICS ---
+Total Trades:       15
+Wins:               0
+Losses:             15
+Win Rate:           0.0%
+Average Win:        0.00 INR
+Average Loss:       101.10 INR
+Profit Factor:      0.00
+Expectancy/Trade:   -101.10 INR
+Worst Trade:        ADA-INR (-297.72 INR)
+Max Drawdown:       1.52% (1,516.54 INR)
+
+--- SKILL BREAKDOWN (by entry model) ---
+  M2_FIRST_OB: 7 trades, 0 wins, 7 losses
+  M4_EXTREME_OB: 8 trades, 0 wins, 8 losses
+
+--- OPEN POSITIONS ---
+  (none)
+
+--- COMPLETE TRADE-BY-TRADE AUDIT ---
+  #    Pair         Side          Qty          Entry           Exit     PnL(INR)   Duration
+  1    DOT-INR      LONG     247.0000         101.05         101.13       -29.23   00:32:21
+  2    LINK-INR     LONG      22.0000        1102.29        1103.74       -16.61   00:28:09
+  3    AVAX-INR     LONG      29.0000         847.18         847.16       -49.62   00:01:19
+  4    LINK-INR     LONG      22.0000        1103.74        1102.93       -66.44   00:28:35
+  5    LINK-INR     LONG      22.0000        1102.93        1102.93       -48.52   00:01:02
+  6    DOGE-INR     LONG    3395.0000           7.36           7.36       -67.31   00:53:41
+  7    LINK-INR     LONG      22.0000        1102.93        1098.49      -146.08   00:54:39
+  8    ADA-INR      LONG    1262.0000          19.81          19.61      -297.72   01:50:06
+  9    DOT-INR      LONG     247.0000         101.19         100.41      -242.32   01:26:06
+  10   DOGE-INR     LONG    3398.0000           7.36           7.30      -238.15   00:54:42
+  11   XRP-INR      LONG     201.0000         121.70         121.25      -139.69   00:03:08
+  12   SOL-INR      LONG       2.6209        9538.60        9538.60       -50.00   00:01:04
+  13   SOL-INR      LONG       2.6209        9538.60        9542.39       -40.08   00:01:06
+  14   ADA-INR      LONG    1286.0000          19.43          19.43       -49.98   00:01:07
+  15   ADA-INR      LONG    1286.0000          19.43          19.44       -34.79   00:01:09
+
+--- UNIVERSE PRICES ---
+  BTC-INR      7,644,029.50
+  ETH-INR      222,576.64
+  SOL-INR      9,628.86
+  BNB-INR      69,424.42
+  XRP-INR      122.57
+  ADA-INR      19.62
+  DOGE-INR     7.34
+  AVAX-INR     847.13
+  LINK-INR     1,097.98
+  DOT-INR      98.57
+
+======================================================================
+Paper trading only. Not financial advice.
+Powered by: trader-smc, trader-kronos, trader-brain,
+            trader-orchestrator, trader-budget, trader-risk, trader-tax
+======================================================================

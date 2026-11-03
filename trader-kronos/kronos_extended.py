@@ -379,10 +379,16 @@ class KronosExtendedPredictor:
     """The reverse-engineered Kronos-base model patched for 2048+ context
     with Monte Carlo trajectory extraction and NSE IST timestamp generation.
 
+    Includes an in-memory forecast cache keyed by
+    (symbol, timeframe, last_closed_candle_timestamp) so PyTorch inference
+    only runs when a new candle closes, not on every 60-second tick.
+
     Usage:
         pred = KronosExtendedPredictor()
         result = pred.forecast(df, last_timestamp, pred_len=24, num_samples=30)
     """
+
+    _forecast_cache = {}
 
     def __init__(self, max_context=DEFAULT_MAX_CONTEXT, model_dir=None, device=None):
         if not HAS_TORCH:
@@ -396,6 +402,61 @@ class KronosExtendedPredictor:
         self.scaled_base = None
         self.attn_temp = None
         self._load(model_dir)
+
+    def get_cached_forecast(self, symbol, timeframe, last_closed_ts):
+        """Return the cached forecast if the last closed candle timestamp
+        matches; otherwise return None so the caller knows to re-run."""
+        key = (symbol, timeframe, str(last_closed_ts))
+        return KronosExtendedPredictor._forecast_cache.get(key)
+
+    def store_forecast(self, symbol, timeframe, last_closed_ts, forecast_summary):
+        key = (symbol, timeframe, str(last_closed_ts))
+        KronosExtendedPredictor._forecast_cache[key] = forecast_summary
+        if len(KronosExtendedPredictor._forecast_cache) > 50:
+            oldest = list(KronosExtendedPredictor._forecast_cache.keys())[:10]
+            for k in oldest:
+                KronosExtendedPredictor._forecast_cache.pop(k, None)
+
+    def forecast_cached(self, df, last_timestamp, symbol="unknown",
+                        timeframe="15m", pred_len=24, num_samples=30,
+                        temperature=0.85, top_p=0.90, freq_minutes=15):
+        """Like forecast() but only runs PyTorch inference when a new
+        candle has closed. On intermediate ticks, returns the cached
+        Monte Carlo summary (p10, p50, p90, prob_up, expected_return_pct)."""
+        from trader_india_utils import get_closed_candles
+        candles_list = df.to_dict("records") if hasattr(df, "to_dict") else df
+        closed = get_closed_candles(candles_list)
+        if not closed:
+            return None
+        last_closed_ts = closed[-1].get("timestamp", last_timestamp)
+
+        cached = self.get_cached_forecast(symbol, timeframe, last_closed_ts)
+        if cached is not None:
+            return cached
+
+        full = self.forecast(df, last_timestamp, pred_len=pred_len,
+                             num_samples=num_samples,
+                             temperature=temperature, top_p=top_p,
+                             freq_minutes=freq_minutes)
+        trajs = full["trajectories"]
+        closes = trajs[:, :, 3]
+        p10 = float(np.percentile(closes[:, -1], 10))
+        p50 = float(np.percentile(closes[:, -1], 50))
+        p90 = float(np.percentile(closes[:, -1], 90))
+        prob_up = float((closes[:, -1] > closes[:, 0]).mean())
+        current = float(closes[0, 0]) if closes.shape[1] > 0 else 0
+        expected_return_pct = round((p50 / max(current, 1e-9) - 1) * 100, 4) if current else 0
+        summary = {
+            "p10": round(p10, 2), "p50": round(p50, 2), "p90": round(p90, 2),
+            "prob_up": round(prob_up, 4),
+            "expected_return_pct": expected_return_pct,
+            "pred_len": pred_len, "num_samples": num_samples,
+            "last_closed_ts": str(last_closed_ts),
+            "mean_trajectory": full["mean_trajectory"],
+            "timestamps": full["timestamps"],
+        }
+        self.store_forecast(symbol, timeframe, last_closed_ts, summary)
+        return summary
 
     def _load(self, model_dir=None):
         from model.kronos import Kronos, KronosTokenizer

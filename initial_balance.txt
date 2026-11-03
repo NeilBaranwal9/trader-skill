@@ -1,0 +1,36 @@
+AUTONOMOUS 10-HOUR CRYPTO PAPER-TRADING SESSION
+==================================================
+Initial Capital: 100000.00 INR
+Session Start: 2026-10-24 16:13:58 IST
+Target Duration: 10 hours (36000 seconds)
+Mode: PAPER TRADING (no real orders)
+Direction: Spot long-only (BUY to open, SELL to close)
+Max Positions: 4
+Max Allocation: 25% per trade (25,000.00 INR)
+Max Risk: 1.5% per trade (1,500.00 INR)
+Exchange Fee: 0.10%%
+VDA Tax: 30%% + 4%% cess on positive gains
+TDS on sells: 1%%
+
+Active Skills:
+  - trader-smc (11-Chapter SMC/ICT Playbook Engine)
+  - trader-kronos (Kronos-2K forecaster)
+  - trader-brain (decision logic)
+  - trader-orchestrator (ledger + calibration)
+  - trader-budget (position sizing)
+  - trader-risk (risk gate)
+  - trader-tax (VDA tax + TDS tracking)
+
+Universe:
+  - BTC-INR
+  - ETH-INR
+  - SOL-INR
+  - BNB-INR
+  - XRP-INR
+  - ADA-INR
+  - DOGE-INR
+  - AVAX-INR
+  - LINK-INR
+  - DOT-INR
+
+==================================================

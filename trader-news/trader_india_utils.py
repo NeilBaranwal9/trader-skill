@@ -304,3 +304,135 @@ def _mk(year, month, day):
         return _dt.date(year, month, day)
     except ValueError:
         return None
+
+
+# ================================================================ CRYPTO MODE
+
+CRYPTO_KILLZONES_IST = [
+    {"name": "ASIA_KZ", "start": (5, 30), "end": (8, 30)},
+    {"name": "LONDON_KZ", "start": (12, 30), "end": (15, 30)},
+    {"name": "NY_KZ", "start": (18, 0), "end": (21, 30)},
+]
+
+BINANCE_PAIR_MAP = {
+    "BTC-INR": "BTCUSDT", "ETH-INR": "ETHUSDT", "SOL-INR": "SOLUSDT",
+    "BNB-INR": "BNBUSDT", "XRP-INR": "XRPUSDT", "ADA-INR": "ADAUSDT",
+    "DOGE-INR": "DOGEUSDT", "AVAX-INR": "AVAXUSDT", "LINK-INR": "LINKUSDT",
+    "DOT-INR": "DOTUSDT",
+}
+
+_usdt_inr_cache = {"rate": None, "ts": 0.0}
+
+
+def get_usdt_inr_rate(timeout=15):
+    """Live USDT to INR conversion rate, cached for 5 minutes."""
+    if _usdt_inr_cache["rate"] and (time.time() - _usdt_inr_cache["ts"]) < 300:
+        return _usdt_inr_cache["rate"]
+    try:
+        url = "https://api.binance.com/api/v3/ticker/price?symbol=USDINR"
+        req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA})
+        raw = urllib.request.urlopen(req, timeout=timeout).read().decode()
+        rate = float(json.loads(raw)["price"])
+    except Exception:
+        try:
+            url2 = ("https://query1.finance.yahoo.com/v8/finance/chart/USDINR=X"
+                    "?interval=1m&range=1d")
+            req2 = urllib.request.Request(url2, headers={"User-Agent": BROWSER_UA})
+            raw2 = urllib.request.urlopen(req2, timeout=timeout).read().decode()
+            d = json.loads(raw2)
+            rate = float(d["chart"]["result"][0]["meta"]["regularMarketPrice"])
+        except Exception:
+            rate = _usdt_inr_cache["rate"] or 84.0
+    _usdt_inr_cache["rate"] = rate
+    _usdt_inr_cache["ts"] = time.time()
+    return rate
+
+
+def _binance_to_candles(klines, usdt_inr):
+    out = []
+    for k in klines:
+        out.append({
+            "timestamp": _dt.datetime.fromtimestamp(k[0] / 1000),
+            "open": float(k[1]) * usdt_inr,
+            "high": float(k[2]) * usdt_inr,
+            "low": float(k[3]) * usdt_inr,
+            "close": float(k[4]) * usdt_inr,
+            "volume": float(k[5]),
+        })
+    return out
+
+
+def _yahoo_crypto_candles(symbol, interval, limit):
+    periods = {"1m": "1d", "5m": "5d", "15m": "5d", "1h": "30d", "1d": "3mo"}
+    period = periods.get(interval, "5d")
+    url = ("https://query1.finance.yahoo.com/v8/finance/chart/%s"
+           "?interval=%s&range=%s" % (symbol, interval, period))
+    req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA})
+    raw = urllib.request.urlopen(req, timeout=30).read().decode()
+    data = json.loads(raw)
+    r = data["chart"]["result"][0]
+    ts, q = r["timestamp"], r["indicators"]["quote"][0]
+    out = []
+    for i in range(len(ts)):
+        if q["open"][i] is None:
+            continue
+        out.append({
+            "timestamp": _dt.datetime.fromtimestamp(ts[i]),
+            "open": float(q["open"][i]), "high": float(q["high"][i]),
+            "low": float(q["low"][i]), "close": float(q["close"][i]),
+            "volume": float(q.get("volume", [0] * len(ts))[i] or 0),
+        })
+    return out[-limit:] if limit and len(out) > limit else out
+
+
+def fetch_crypto_ohlcv(symbol, interval="5m", limit=500):
+    """Fetch OHLCV candles for a crypto pair in INR.
+    Primary: Binance klines * USDT-INR rate. Fallback: Yahoo Finance *-INR.
+    The last candle may be unclosed (live)."""
+    binance_pair = BINANCE_PAIR_MAP.get(symbol.upper())
+    if binance_pair:
+        try:
+            usdt_inr = get_usdt_inr_rate()
+            url = ("https://api.binance.com/api/v3/klines?symbol=%s"
+                   "&interval=%s&limit=%d" % (binance_pair, interval, limit))
+            req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA})
+            raw = urllib.request.urlopen(req, timeout=20).read().decode()
+            klines = json.loads(raw)
+            candles = _binance_to_candles(klines, usdt_inr)
+            if len(candles) >= 10:
+                return candles
+        except Exception:
+            pass
+    return _yahoo_crypto_candles(symbol, interval, limit)
+
+
+def get_closed_candles(candles):
+    """Strip the last (unclosed, still-forming) candle. Returns the closed
+    subset for structural SMC/Kronos analysis. The caller keeps
+    candles[-1]['close'] separately for hard SL/TP execution."""
+    if not candles:
+        return []
+    now_ms = time.time()
+    last = candles[-1]
+    if last["timestamp"].timestamp() > now_ms - 5:
+        return candles[:-1]
+    return candles
+
+
+def get_active_crypto_killzone(now=None):
+    """The active crypto killzone in IST, or None."""
+    if now is None:
+        now = _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=5, minutes=30)))
+    h, m = now.hour, now.minute
+    now_min = h * 60 + m
+    for kz in CRYPTO_KILLZONES_IST:
+        start = kz["start"][0] * 60 + kz["start"][1]
+        end = kz["end"][0] * 60 + kz["end"][1]
+        if start <= now_min < end:
+            return kz["name"]
+    return None
+
+
+def is_crypto_market_open():
+    """Crypto is 24/7. Always True."""
+    return True

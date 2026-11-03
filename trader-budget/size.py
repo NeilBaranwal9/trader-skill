@@ -235,37 +235,68 @@ def round_to_rupees(exact, capped, order, cap):
     return {t: float(u) for t, u in out.items()}
 
 
-def whole_shares(rupees, prices, order, cap, money):
-    """Whole integer shares only: floor each slice, then buy one more share
-    at a time for the stock furthest below its slice while cash lasts and
-    the cap holds. NSE/BSE have no fractional equity shares."""
+def whole_shares(rupees, prices, order, cap, money, market="equity"):
+    """Whole integer shares only (equity): floor each slice, then buy one
+    more share at a time for the stock furthest below its slice.
+    Crypto: fractional lot precision by coin price tier."""
+    step_map = {}
+    for t in order:
+        if market == "crypto":
+            step_map[t] = _crypto_step_size(prices[t])
+        else:
+            step_map[t] = 1
+
     shares = {}
     for t in order:
-        shares[t] = int(math.floor(rupees[t] / prices[t] + EPS)) if rupees[t] > 0 else 0
+        step = step_map[t]
+        if market == "crypto":
+            shares[t] = math.floor(rupees[t] / prices[t] / step) * step if rupees[t] > 0 else 0
+            shares[t] = round(shares[t], 6)
+        else:
+            shares[t] = int(math.floor(rupees[t] / prices[t] + EPS)) if rupees[t] > 0 else 0
+
     spent = sum(shares[t] * prices[t] for t in order)
     left = money - spent
     while True:
         best, gap = None, None
         for t in order:
             p = prices[t]
-            if p > left + EPS or (shares[t] + 1) * p > cap + EPS:
+            step = step_map[t]
+            next_qty = shares[t] + step
+            if p * step > left + EPS or next_qty * p > cap + EPS:
                 continue
             g = rupees[t] - shares[t] * p
             if best is None or g > gap + EPS:
                 best, gap = t, g
         if best is None:
             break
-        shares[best] += 1
+        shares[best] += step_map[best]
+        if market == "crypto":
+            shares[best] = round(shares[best], 6)
         left -= prices[best]
     return shares
 
 
-def size(rows, cfg, budget=None, prices=None, top=None):
+def _crypto_step_size(price):
+    """Step-size precision for crypto lot sizing by coin price tier."""
+    if price < 500:
+        return 1
+    elif price < 10000:
+        return 0.01
+    elif price < 200000:
+        return 0.001
+    else:
+        return 0.0001
+
+
+def size(rows, cfg, budget=None, prices=None, top=None, market="equity"):
     """Pure function: weights + rules -> the full sizing result (a dict).
 
-    Whole shares only: every order this pack writes carries a strict
-    positive integer quantity, because NSE and BSE do not sell fractional
-    equity shares."""
+    market == 'equity': whole shares only (NSE/BSE do not sell fractional
+    equity shares).
+    market == 'crypto': fractional lot precision by coin price tier
+    (1 whole unit < 500 INR, 0.01 for 500-10,000, 0.001 for 10,000-200,000,
+    0.0001 for > 200,000 like BTC-INR and ETH-INR)."""
     budget = float(budget if budget is not None else (cfg.get("budget") or 0))
     if budget <= 0:
         raise SizeError("no budget: pass --budget or set \"budget\" in trader/config.json")
@@ -276,7 +307,7 @@ def size(rows, cfg, budget=None, prices=None, top=None):
         raise SizeError("cash_buffer_pct must be between 0 and 100")
     if not 0 < cap_pct <= 100:
         raise SizeError("max_position_pct must be above 0 and at most 100")
-    if cfg.get("fractional"):
+    if market == "equity" and cfg.get("fractional"):
         raise SizeError("\"fractional\": true is not allowed: NSE/BSE sell whole "
                         "equity shares only (remove the key or set it to false)")
     prices = prices or {}
@@ -303,7 +334,7 @@ def size(rows, cfg, budget=None, prices=None, top=None):
         exact, capped = allocate(live, investable, cap)
         order = [r["ticker"] for r in sorted(live, key=lambda r: -exact[r["ticker"]])]
         rupees = round_to_rupees(exact, capped, order, cap)
-        shares = whole_shares(rupees, prices, order, cap, sum(rupees.values()))
+        shares = whole_shares(rupees, prices, order, cap, sum(rupees.values()), market=market)
         rupees = {t: round(shares[t] * prices[t], 2) for t in order}
         small = [r for r in live if rupees[r["ticker"]] < min_order - EPS]
         if not small:
@@ -341,10 +372,10 @@ def size(rows, cfg, budget=None, prices=None, top=None):
 
 # ---------------------------------------------------------------- orders
 
-def orders_from(result, source=""):
+def orders_from(result, source="", market="equity"):
     """Proposed buy orders, one per position, in the Indian broker proposal
-    shape: symbol, exchange, side, an integer qty, product CNC (delivery),
-    order type and validity."""
+    shape: symbol, exchange, side, an integer qty (equity) or fractional
+    qty (crypto), product CNC (delivery), order type and validity."""
     out = []
     for p in result["positions"]:
         if p["inr"] <= 0:
@@ -355,8 +386,12 @@ def orders_from(result, source=""):
         if p["capped"]:
             why += "; capped at %s%% of the %s budget" % (
                 _num(result["max_position_pct"]), money(result["budget"]))
+        if market == "crypto":
+            qty_str = ("%.6f" % p["shares"]).rstrip("0").rstrip(".")
+        else:
+            qty_str = str(int(p["shares"]))
         out.append({"symbol": p["ticker"], "exchange": result["exchange"],
-                    "side": "buy", "qty": str(int(p["shares"])), "product": "CNC",
+                    "side": "buy", "qty": qty_str, "product": "CNC",
                     "type": "market", "time_in_force": "day", "why": why})
     return out
 

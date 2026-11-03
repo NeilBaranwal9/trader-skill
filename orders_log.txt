@@ -1,0 +1,66 @@
+﻿ORDER LOG - Autonomous 10h Crypto Paper Trading
+========================================================================================================================
+Format: OrderID | Timestamp | Side | Pair | Qty | Price(INR) | Gross(INR) | Fee | SL | TP | Model | CashAfter | RealizedPnL
+========================================================================================================================
+ERROR | 2026-10-24 17:20:32 | scan BTC-INR: Remote end closed connection without response
+ERROR | 2026-10-24 17:50:46 | scan BTC-INR: The read operation timed out
+ORD-0001 | 2026-10-24 17:49:54 IST | BUY | DOT-INR | 247.0000 | 101.05 | 24959.49 | 24.96 | 100.21 | 104.89 | HTF:up|discount|M2_FIRST_OB|3B:True/True/True | 75015.55 | -
+ORD-0002 | 2026-10-24 17:54:05 IST | BUY | LINK-INR | 22.0000 | 1102.29 | 24250.47 | 24.25 | 1094.20 | 1127.50 | HTF:up|discount|M2_FIRST_OB|3B:True/True/True | 50740.83 | -
+ORD-0003 | 2026-10-24 17:57:28 IST | BUY | ADA-INR | 1262.0000 | 19.81 | 24995.83 | 25.00 | 19.61 | 20.11 | HTF:up|discount|M2_FIRST_OB|3B:True/True/True | 25720.00 | -
+ERROR | 2026-10-24 18:01:32 | position check DOT-INR: Remote end closed connection without response
+ORD-0004 | 2026-10-24 18:01:17 IST | BUY | DOGE-INR | 3395.0000 | 7.36 | 24993.11 | 24.99 | 7.30 | 7.51 | HTF:up|discount|M2_FIRST_OB|3B:False/True/True | 701.90 | -
+ERROR | 2026-10-24 18:05:57 | position check DOT-INR: <urlopen error [Errno 11001] getaddrinfo failed>
+ORD-0005 | 2026-10-24 18:22:15 IST | SELL | DOT-INR | 247.0000 | 101.13 | 24980.20 | 24.98 | 0.00 | 0.00 | HTF:up|discount|M2_FIRST_OB|3B:True/True/True|EXIT:CHoCH_EXIT | 25657.12 | -29.23
+ORD-0006 | 2026-10-24 18:22:15 IST | SELL | LINK-INR | 22.0000 | 1103.74 | 24282.39 | 24.28 | 0.00 | 0.00 | HTF:up|discount|M2_FIRST_OB|3B:True/True/True|EXIT:CHoCH_EXIT | 49915.23 | -16.61
+ORD-0007 | 2026-10-24 18:22:15 IST | BUY | AVAX-INR | 29.0000 | 847.18 | 24568.20 | 24.57 | 837.20 | 862.91 | HTF:up|discount|M2_FIRST_OB|3B:False/True/True | 25322.46 | -
+ORD-0008 | 2026-10-24 18:22:15 IST | BUY | LINK-INR | 22.0000 | 1103.74 | 24282.39 | 24.28 | 1094.20 | 1127.45 | HTF:up|discount|M4_EXTREME_OB|3B:False/True/True | 1015.79 | -
+ORD-0009 | 2026-10-24 18:23:34 IST | SELL | AVAX-INR | 29.0000 | 847.16 | 24567.72 | 24.57 | 0.00 | 0.00 | HTF:up|discount|M2_FIRST_OB|3B:False/True/True|EXIT:CHoCH_EXIT | 25558.94 | -49.62
+ORD-0010 | 2026-10-24 18:23:34 IST | BUY | DOT-INR | 247.0000 | 101.19 | 24992.97 | 24.99 | 100.21 | 104.89 | HTF:up|discount|M2_FIRST_OB|3B:True/True/True | 540.98 | -
+ERROR | 2026-10-24 18:27:08 | position check DOGE-INR: <urlopen error _ssl.c:1011: The handshake operation timed out>
+ERROR | 2026-10-24 18:27:38 | position check LINK-INR: <urlopen error _ssl.c:1011: The handshake operation timed out>
+ORD-0011 | 2026-10-24 18:50:51 IST | SELL | LINK-INR | 22.0000 | 1102.93 | 24264.49 | 24.26 | 0.00 | 0.00 | HTF:up|discount|M4_EXTREME_OB|3B:False/True/True|EXIT:CHoCH_EXIT | 24781.21 | -66.44
+ORD-0012 | 2026-10-24 18:50:51 IST | BUY | LINK-INR | 22.0000 | 1102.93 | 24264.49 | 24.26 | 1094.20 | 1127.50 | HTF:up|discount|M4_EXTREME_OB|3B:True/True/True | 492.46 | -
+ORD-0013 | 2026-10-24 18:51:53 IST | SELL | LINK-INR | 22.0000 | 1102.93 | 24264.49 | 24.26 | 0.00 | 0.00 | HTF:up|discount|M4_EXTREME_OB|3B:True/True/True|EXIT:CHoCH_EXIT | 24732.69 | -48.52
+ORD-0014 | 2026-10-24 18:51:53 IST | BUY | LINK-INR | 22.0000 | 1102.93 | 24264.49 | 24.26 | 1094.20 | 1127.50 | HTF:up|discount|M4_EXTREME_OB|3B:True/True/True | 443.94 | -
+ORD-0015 | 2026-10-24 18:54:58 IST | SELL | DOGE-INR | 3395.0000 | 7.36 | 24975.77 | 24.98 | 0.00 | 0.00 | HTF:up|discount|M2_FIRST_OB|3B:False/True/True|EXIT:CHoCH_EXIT | 25394.73 | -67.31
+ORD-0016 | 2026-10-24 18:54:58 IST | BUY | DOGE-INR | 3398.0000 | 7.36 | 24997.84 | 25.00 | 7.30 | 7.49 | HTF:up|discount|M4_EXTREME_OB|3B:False/True/True | 371.89 | -
+ORD-0017 | 2026-10-24 19:46:32 IST | SELL | LINK-INR | 22.0000 | 1098.49 | 24166.84 | 24.17 | 0.00 | 0.00 | HTF:up|discount|M4_EXTREME_OB|3B:True/True/True|EXIT:CHoCH_EXIT | 24514.56 | -146.08
+ORD-0018 | 2026-10-24 19:46:32 IST | BUY | XRP-INR | 201.0000 | 121.70 | 24461.97 | 24.46 | 120.89 | 122.74 | HTF:up|discount|M2_FIRST_OB|3B:False/True/True | 28.13 | -
+ORD-0019 | 2026-10-24 19:47:35 IST | SELL | ADA-INR | 1262.0000 | 19.61 | 24747.86 | 24.75 | 0.00 | 0.00 | HTF:up|discount|M2_FIRST_OB|3B:True/True/True|EXIT:SL_HIT | 24751.24 | -297.72
+ORD-0020 | 2026-10-24 19:49:41 IST | SELL | DOT-INR | 247.0000 | 100.41 | 24800.44 | 24.80 | 0.00 | 0.00 | HTF:up|discount|M2_FIRST_OB|3B:True/True/True|EXIT:CHoCH_EXIT | 49526.88 | -242.32
+ORD-0021 | 2026-10-24 19:49:41 IST | SELL | DOGE-INR | 3398.0000 | 7.30 | 24809.50 | 24.81 | 0.00 | 0.00 | HTF:up|discount|M4_EXTREME_OB|3B:False/True/True|EXIT:CHoCH_EXIT | 74311.57 | -238.15
+ORD-0022 | 2026-10-24 19:49:41 IST | SELL | XRP-INR | 201.0000 | 121.25 | 24371.11 | 24.37 | 0.00 | 0.00 | HTF:up|discount|M2_FIRST_OB|3B:False/True/True|EXIT:CHoCH_EXIT | 98658.31 | -139.69
+ERROR | 2026-10-24 23:12:52 | scan BTC-INR: <urlopen error [Errno 11001] getaddrinfo failed>
+ERROR | 2026-10-24 23:12:53 | scan ETH-INR: <urlopen error [Errno 11001] getaddrinfo failed>
+ERROR | 2026-10-24 23:12:53 | scan SOL-INR: <urlopen error [Errno 11001] getaddrinfo failed>
+ERROR | 2026-10-24 23:12:53 | scan BNB-INR: <urlopen error [Errno 11001] getaddrinfo failed>
+ERROR | 2026-10-24 23:12:53 | scan XRP-INR: <urlopen error [Errno 11001] getaddrinfo failed>
+ERROR | 2026-10-24 23:12:53 | scan ADA-INR: <urlopen error [Errno 11001] getaddrinfo failed>
+ERROR | 2026-10-24 23:12:53 | scan DOGE-INR: <urlopen error [Errno 11001] getaddrinfo failed>
+ERROR | 2026-10-24 23:12:53 | scan AVAX-INR: <urlopen error [Errno 11001] getaddrinfo failed>
+ERROR | 2026-10-24 23:12:53 | scan LINK-INR: <urlopen error [Errno 11001] getaddrinfo failed>
+ERROR | 2026-10-24 23:12:53 | scan DOT-INR: <urlopen error [Errno 11001] getaddrinfo failed>
+ERROR | 2026-10-24 23:14:05 | scan BTC-INR: <urlopen error [Errno 11001] getaddrinfo failed>
+ERROR | 2026-10-24 23:14:05 | scan ETH-INR: <urlopen error [Errno 11001] getaddrinfo failed>
+ERROR | 2026-10-24 23:14:05 | scan SOL-INR: <urlopen error [Errno 11001] getaddrinfo failed>
+ERROR | 2026-10-24 23:14:05 | scan BNB-INR: <urlopen error [Errno 11001] getaddrinfo failed>
+ERROR | 2026-10-24 23:14:05 | scan XRP-INR: <urlopen error [Errno 11001] getaddrinfo failed>
+ERROR | 2026-10-24 23:14:05 | scan ADA-INR: <urlopen error [Errno 11001] getaddrinfo failed>
+ERROR | 2026-10-24 23:14:05 | scan DOGE-INR: <urlopen error [Errno 11001] getaddrinfo failed>
+ERROR | 2026-10-24 23:14:05 | scan AVAX-INR: <urlopen error [Errno 11001] getaddrinfo failed>
+ERROR | 2026-10-24 23:14:05 | scan LINK-INR: <urlopen error [Errno 11001] getaddrinfo failed>
+ERROR | 2026-10-24 23:14:05 | scan DOT-INR: <urlopen error [Errno 11001] getaddrinfo failed>
+ORD-0023 | 2026-10-24 23:40:14 IST | BUY | SOL-INR | 2.6209 | 9538.60 | 24999.72 | 25.00 | 9381.28 | 9746.34 | HTF:up|discount|M4_EXTREME_OB|3B:True/True/True | 73633.59 | -
+ORD-0024 | 2026-10-24 23:41:18 IST | SELL | SOL-INR | 2.6209 | 9538.60 | 24999.72 | 25.00 | 0.00 | 0.00 | HTF:up|discount|M4_EXTREME_OB|3B:True/True/True|EXIT:CHoCH_EXIT | 98608.31 | -50.00
+ORD-0025 | 2026-10-24 23:41:18 IST | BUY | SOL-INR | 2.6209 | 9538.60 | 24999.72 | 25.00 | 9381.28 | 9746.34 | HTF:up|discount|M4_EXTREME_OB|3B:True/True/True | 73583.59 | -
+ORD-0026 | 2026-10-24 23:42:25 IST | SELL | SOL-INR | 2.6209 | 9542.39 | 25009.65 | 25.01 | 0.00 | 0.00 | HTF:up|discount|M4_EXTREME_OB|3B:True/True/True|EXIT:CHoCH_EXIT | 98568.23 | -40.08
+ORD-0027 | 2026-10-24 23:45:25 IST | BUY | ADA-INR | 1286.0000 | 19.43 | 24990.20 | 24.99 | 19.07 | 20.11 | HTF:up|discount|M4_EXTREME_OB|3B:True/True/True | 73553.04 | -
+ORD-0028 | 2026-10-24 23:46:32 IST | SELL | ADA-INR | 1286.0000 | 19.43 | 24990.20 | 24.99 | 0.00 | 0.00 | HTF:up|discount|M4_EXTREME_OB|3B:True/True/True|EXIT:CHoCH_EXIT | 98518.25 | -49.98
+ORD-0029 | 2026-10-24 23:46:32 IST | BUY | ADA-INR | 1286.0000 | 19.43 | 24990.20 | 24.99 | 19.07 | 20.11 | HTF:up|discount|M4_EXTREME_OB|3B:True/True/True | 73503.06 | -
+ORD-0030 | 2026-10-24 23:47:41 IST | SELL | ADA-INR | 1286.0000 | 19.44 | 25005.41 | 25.01 | 0.00 | 0.00 | HTF:up|discount|M4_EXTREME_OB|3B:True/True/True|EXIT:CHoCH_EXIT | 98483.46 | -34.79
+ERROR | 2026-10-24 23:59:38 | scan SOL-INR: <urlopen error [WinError 10054] An existing connection was forcibly closed by the remote host>
+ERROR | 2026-10-25 00:36:09 | scan BTC-INR: Remote end closed connection without response
+ERROR | 2026-10-25 00:36:42 | scan ETH-INR: Remote end closed connection without response
+ERROR | 2026-10-25 00:48:18 | scan DOGE-INR: Remote end closed connection without response
+ORD-0001 | 2026-10-31 20:45:11 IST | BUY | DOGE-INR | 2787.0000 | 7.17 | 19995.11 | 20.00 | 7.11 | 7.26 | HTF:up|discount|M2_FIRST_OB+LTF|3B:False/True/True | 79984.89 | -
+ORD-0002 | 2026-10-31 20:45:11 IST | BUY | DOT-INR | 219.0000 | 91.06 | 19941.49 | 19.94 | 90.20 | 93.34 | HTF:up|discount|M1_IDM_SWEEP|3B:True/True/True | 60023.46 | -

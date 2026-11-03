@@ -483,6 +483,65 @@ def cmd_sell(a):
     return 0
 
 
+VDA_TAX_RATE = 0.30
+VDA_CESS_RATE = 0.04
+VDA_TDS_RATE = 0.01
+
+
+def calculate_crypto_vda_tax(trade_results):
+    """Section 115BBH: 30% flat tax + 4% health and education cess = 31.2%
+    on every positive trade's net gain, with ZERO set-off of losses against
+    other trades. Also tracks Section 194S TDS (1% on sell gross value).
+
+    Args:
+        trade_results: list of dicts, each with 'pnl' (net INR) and
+            'sell_gross' (gross INR sell value).
+
+    Returns dict with tax calculations."""
+    total_gross_gains = 0.0
+    total_gross_losses = 0.0
+    total_sell_gross = 0.0
+    per_trade_tax = []
+
+    for t in trade_results:
+        pnl = float(t.get("pnl", 0))
+        sell_gross = float(t.get("sell_gross", 0))
+        total_sell_gross += sell_gross
+
+        if pnl > 0:
+            # Section 115BBH: tax on each POSITIVE trade individually, no loss offset
+            tax = pnl * VDA_TAX_RATE
+            cess = tax * VDA_CESS_RATE
+            total_gross_gains += pnl
+            per_trade_tax.append({
+                "pnl": pnl,
+                "tax": round(tax, 2),
+                "cess": round(cess, 2),
+                "total": round(tax + cess, 2),
+            })
+        elif pnl < 0:
+            total_gross_losses += abs(pnl)
+
+    total_vda_tax = sum(t["tax"] for t in per_trade_tax)
+    total_cess = sum(t["cess"] for t in per_trade_tax)
+    tds = total_sell_gross * VDA_TDS_RATE
+
+    return {
+        "section": "115BBH",
+        "rate": "30% flat + 4% cess = 31.2% on positive gains",
+        "total_gross_gains": round(total_gross_gains, 2),
+        "total_gross_losses": round(total_gross_losses, 2),
+        "loss_set_off": "NOT ALLOWED (Section 115BBH)",
+        "total_vda_tax": round(total_vda_tax, 2),
+        "total_cess": round(total_cess, 2),
+        "total_tax_liability": round(total_vda_tax + total_cess, 2),
+        "tds_section": "194S",
+        "tds_rate": "1% on sell gross",
+        "tds_tracked": round(tds, 2),
+        "per_trade_tax": per_trade_tax,
+    }
+
+
 def cmd_harvest(a):
     portfolio, prices, state, today = _inputs(a)
     cands = harvest(portfolio, prices, today, a.min_loss, a.min_pct)
