@@ -57,7 +57,8 @@ class Feeds(unittest.TestCase):
         self.assertEqual(res["title"], "Financial Result")
         self.assertTrue(res["important"])
         self.assertTrue(res["id"].startswith("ann:RELIANCE|"))
-        self.assertEqual(res["time"].isoformat(), "2026-10-21T06:30:00+00:00")
+        self.assertEqual(res["time"].isoformat(), "2026-10-20T18:30:00+00:00")
+        self.assertEqual(res["time_precision"], "day")
         self.assertTrue(res["link"].endswith(".pdf"))
         div = items[1]
         self.assertEqual(div["title"], "Dividend")
@@ -113,7 +114,8 @@ class Check(unittest.TestCase):
         data = json.loads(out)
         times = [i["time"] for i in data["items"]]
         self.assertEqual(times, sorted(times, reverse=True))
-        self.assertEqual(len(data["items"]), 9)
+        # A date-only filing from the window's first IST day might fall in it.
+        self.assertEqual(len(data["items"]), 10)
         code, out, _ = run(base(self.tmp, ["--tickers", "RELIANCE", "TCS",
                                            "--hours", "24"]))
         self.assertEqual(code, 1)
@@ -122,7 +124,7 @@ class Check(unittest.TestCase):
     def test_announcements_carry_the_important_mark(self):
         code, out, err = run(base(self.tmp, ["--tickers", "RELIANCE", "--hours", "24"]))
         self.assertEqual(code, 0, err)
-        self.assertIn("! 2026-10-21 06:30 UTC  RELIANCE", out)
+        self.assertIn("! 2026-10-21 (time unknown)  RELIANCE", out)
         self.assertIn("Financial Result", out)
         self.assertIn("Not financial advice", out)
         self.assertNotIn("\u2014", out)

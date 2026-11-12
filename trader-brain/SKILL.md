@@ -1,88 +1,75 @@
 ---
 name: trader-brain
 description: >-
-  The Unified Intelligence Packet and Decision Brain. Assembles every
-  skill in the pack into a single actionable recommendation when you ask
-  "Analyze RELIANCE", "Should I buy INFY?", "What does Kronos say on
-  BANKNIFTY?", or "How did the self-tester do?". Combines the SMC
-  Playbook Engine's structure analysis (BOS/CHoCH/IDM, FVG, blocks,
-  liquidity, dealing range, 3 B's, entry models M1-M5) with the
-  reverse-engineered Kronos-2K Monte Carlo forecast (win_prob_tp1,
-  stop_hunt_prob, displacement_prob), the institutional footprint
-  (trader-copycat bulk deals, trader-pelosi SEBI PIT insider trades,
-  trader-news Reg 30 announcements), and the live self-test track record
-  from trader-orchestrator. Produces an exact INR execution blueprint:
-  BUY_LIMIT or SELL_LIMIT or WAIT, entry price refined to the OTE 0.705
-  level, hard distal stop-loss, TP1 internal liquidity, TP2 external
-  liquidity, trailing ITH/ITL stop, integer share quantity for your
-  budget, net post-STT risk-to-reward, and a ready-to-confirm broker
-  payload. Never places an order itself. Not financial advice.
-argument-hint: "[inspect] [symbol] [--budget 500000]"
+  Combine SMC chart candidates, optional Kronos forecasts and local paper
+  observations into a reasoned buy/sell/wait analysis. Use for a combined
+  trading analysis such as "analyze RELIANCE" or "should I buy INFY?".
+  Proposals require separate sizing, risk review and order authorization.
+metadata:
+  argument-hint: "inspect [symbol] [--budget 500000]"
 ---
 
-# trader-brain
+# Combined trading analysis
 
-The Decision Brain is the skill YOU talk to in natural language. When
-you say "Analyze RELIANCE" or "Should I buy INFY right now?", this is
-the tool that assembles the complete picture from every other skill in
-the pack and produces one clear recommendation with exact prices.
-
-`${SKILL_DIR}` below is this skill's folder.
+Install alongside `trader-smc`, `trader-kronos` and `trader-orchestrator`.
+Run from the user's project; `${SKILL_DIR}` is this folder.
 
 ```bash
-python "${SKILL_DIR}/brain_cli.py" inspect RELIANCE
 python "${SKILL_DIR}/brain_cli.py" inspect RELIANCE --budget 500000
 python "${SKILL_DIR}/brain_cli.py" inspect BANKNIFTY --no-kronos
-python "${SKILL_DIR}/brain_cli.py" selftest
+python "${SKILL_DIR}/brain_cli.py" inspect BTC-INR --market crypto
+python "${SKILL_DIR}/brain_cli.py" selftest --symbol RELIANCE
 ```
 
-## What it assembles
+NumPy is required. Kronos additionally needs its optional libraries and
+local weights; `--no-kronos` makes an SMC-only analysis. Fetch failures,
+missing data and invalid levels must be reported. Insufficient structure
+returns AVOID, not an invented trading recommendation.
 
-| layer | skill | what it contributes |
-| --- | --- | --- |
-| Structure | trader-smc | Trend, BOS/CHoCH/IDM, FVG, blocks, liquidity, dealing range, 3 B's, entry models M1-M5 |
-| Forecast | trader-kronos | 2048-context Monte Carlo: win_prob_tp1, win_prob_tp2, stop_hunt_prob, displacement_prob |
-| Institutional | trader-copycat | NSE bulk/block deal accumulation by superstar |
-| Institutional | trader-pelosi | SEBI PIT Reg 7(2) promoter/insider trades |
-| Institutional | trader-news | SEBI Reg 30 corporate announcements |
-| Track record | trader-orchestrator | Live self-test win rate for this exact setup |
-| Execution | trader-budget + trader-tax + trader-risk | Integer share quantity, post-tax R:R, ready broker payload |
+## What the program actually combines
 
-## The decision logic (grounded in the Playbook)
+- SMC candidates on the requested **single timeframe**, dealing range,
+  completed-bar structure and the 3 B's heuristic.
+- Optional uncalibrated Kronos samples using the same market, interval and
+  planned entry/stop/target geometry. Extended context is experimental.
+- Related five-minute paper observations for the symbol and active entry
+  model, with sample count. These use signal-close entries and do not
+  validate the brain's timeframe or OTE proposals. The ledger is
+  `trader/state/self_test_ledger.json`, or
+  the directory selected by `TRADER_STATE_DIR`.
 
-The recommendation follows the Ch 11 dependency chain
-(Ch 11 CH11.R01): Liquidity -> Structure -> Bias -> Fractal.
+Institutional/news data is **not fetched or included** in this CLI's
+recommendation. Use `trader-copycat`, `trader-pelosi`, `trader-news`, and
+`trader-analyst` separately when that evidence is needed. Their installation
+alone is not evidence of a current signal.
 
-1. **Trend first** (Ch 9). No trend = AVOID.
-2. **3 B's checklist** (Ch 10). Liquidity taken? Imbalance rebalanced?
-   MSS done? If incomplete, WAIT.
-3. **IDM status** (Ch 3/6). IDM active but not swept = WAIT_FOR_IDM_SWEEP.
-4. **Entry model** (Ch 6). M1-M5 triggered? If none, WAIT_FOR_LTF_MSS.
-5. **Premium/Discount** (Ch 7). Buy only in discount, sell only in
-   premium, when the bias agrees.
-6. **Kronos confirmation**. win_prob_tp1 below 40 percent = downgrade to
-   WAIT. stop_hunt_prob above 50 percent = warn about the sweep.
-7. **Self-test calibration**. Historical win rate below 30 percent on
-   this exact setup = caution flag.
+## Decision and proposal contract
 
-## Output: the execution blueprint
+Planned-limit forecasts score entry before exit and report fill frequency
+separately from target frequencies conditional on fills. A target entirely
+consumed by estimated transaction costs returns AVOID and no order payload.
 
-When the recommendation is BUY_LIMIT or SELL_LIMIT, the packet includes:
-- Exact entry price (refined to the OTE 0.705 level per Ch 10)
-- Hard distal stop-loss
-- TP1 (internal liquidity) and TP2 (external liquidity)
-- Trailing ITH/ITL stop (Ch 8 first line of defence)
-- Integer share quantity for your budget (whole shares only, NSE/BSE)
-- Net post-STT/post-tax risk-to-reward
-- A ready-to-confirm broker payload (trader-broker format)
+The logic checks trend, the 3 B's, a current candidate and the correct
+premium/discount zone. A supplied equity target frequency below the
+heuristic 40% threshold downgrades the result to WAIT. Crypto buys require
+available BTC regime evidence and an available Kronos distribution that
+passes the configured confluence heuristics; missing evidence cannot pass.
+These thresholds have not been empirically calibrated.
 
-## Safety
+For a candidate, the program refines a buy into discount or a sell into
+premium at OTE 0.705, validates stop/target direction, and reports indicative
+reward/risk after delivery transaction costs. It does not calculate income
+tax or automatically invoke portfolio limits. Budget sizing is a maximum
+affordable whole-share quantity including an estimated charge allowance,
+not a risk-budget allocation. Use `trader-budget` and `trader-risk` before
+presenting an executable ticket.
 
-- Education and tooling, not financial advice. This is a decision
-  engine, not a crystal ball.
-- This skill NEVER places an order. The broker payload it produces goes
-  to /trader-risk for checking and /trader-broker for your explicit yes
-  through the two-gate confirmation.
-- No options, intraday leverage, derivatives, short selling or margin
-  unless the config allows it and the user confirms.
-- Broker keys live in environment variables, never in the chat.
+An equity buy with positive affordable quantity may include a proposal
+payload. Crypto, index analyses, unknown quantities and sell analyses do not
+emit an equity broker payload. A sell needs holdings and instrument review.
+A payload is a proposal only: no order has been placed or approved.
+
+Report timeframe and source timestamp, evidence coverage, reasons for the
+action or wait, missing forecasts, and the paper sample count. Label all
+model frequencies as uncalibrated; do not repeat historical course claims
+of 80–100% accuracy. This program never calls a broker.

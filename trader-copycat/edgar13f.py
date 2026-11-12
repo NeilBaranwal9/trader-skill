@@ -2,7 +2,7 @@
 """Bulk and block deal reader for trader-copycat. Standard library only.
 
 India has no 13F: no fund files a full portfolio snapshot anywhere. What is
-public, on NSE, within two trading days, is the trade-level record of every
+public, on NSE, is the disclosed trade-level record of qualifying
 large deal, plus the quarterly shareholding pattern (Regulation 31 of the
 SEBI LODR Regulations) that shows who owns what in aggregate. This tool
 reads those, aggregates an investor's net accumulation by symbol, and
@@ -24,9 +24,9 @@ Where the data comes from (NSE, free, no key; the session warms itself):
   shareholding     /api/corporate-share-holdings-master?index=equities
 
 What a bulk or block deal is, and is not:
-  - A bulk deal is a single transaction over 0.5% of a company's equity
-    shares or over Rs 5 crore, reported at the end of the day; a block deal
-    is over Rs 5 crore, struck in the block-deal window. Both name the
+  - Bulk disclosures cover aggregate transactions crossing the applicable
+    share-capital threshold. Block deals use separate exchange windows and
+    minimum values; consult the current NSE/SEBI circular. Both name the
     settlement client, so a superstar appears under the account entity,
     not their own name.
   - A deal is one trade, not a portfolio: it sees nothing held before,
@@ -46,6 +46,7 @@ of the network. The tests use it.
 import argparse
 import datetime as _dt
 import json
+import math
 import os
 import sys
 
@@ -54,7 +55,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 from trader_india_utils import (IndiaError, NSEClient, clean_number, inr_crore,
-                                parse_date, to_dmy)
+                                parse_date, to_dmy, atomic_write_json)
 
 FILERS = os.path.join(_HERE, "filers.json")
 SYMBOLS = os.path.join(_HERE, "symbols.json")
@@ -112,6 +113,8 @@ def client_patterns(client):
     """--client takes a bundled investor name or a raw settlement-client
     substring; either way the result is a list of uppercase substrings."""
     hits = find_bundled(client)
+    if len(hits) > 1:
+        raise IndiaError("ambiguous investor; choose one of: %s" % ", ".join(h["name"] for h in hits))
     if hits:
         out = []
         for h in hits:
@@ -125,8 +128,8 @@ def client_patterns(client):
 def client_matches(name, patterns):
     if not patterns:
         return True
-    up = str(name or "").upper()
-    return any(p in up or up in p for p in patterns)
+    up = str(name or "").strip().upper()
+    return bool(up) and any(str(p).strip().upper() in up for p in patterns if str(p).strip())
 
 
 # ---------------------------------------------------------------- deal rows
@@ -170,8 +173,10 @@ def deal_row(d, kind):
     if value is None and price is not None and quantity is not None:
         value = price * quantity
     when = parse_date(d.get("date") or d.get("bd") or d.get("secDate")
-                      or d.get("trdDate") or _dt.date.today())
+                      or d.get("trdDate"))
     if value is None or quantity is None or when is None:
+        return None
+    if quantity <= 0 or value <= 0 or (price is not None and price <= 0):
         return None
     return {"symbol": symbol, "kind": kind, "client": str(d.get("clientName")
                 or d.get("client") or "?").strip().upper(),
@@ -222,12 +227,19 @@ def fetch_historical(patterns, start, end, kind="bulk", offline=None, errors=Non
 def collect_deals(patterns, start, end, kinds=("bulk", "block"), offline=None, errors=None):
     """Snapshot deals (today) plus historical bulk deals in the window,
     deduplicated, newest first."""
-    rows = fetch_snapshot(patterns, kinds=kinds, offline=offline)
-    if "bulk" in kinds:
-        rows += fetch_historical(patterns, start, end, kind="bulk", offline=offline,
+    try:
+        rows = fetch_snapshot(patterns, kinds=kinds, offline=offline)
+    except IndiaError as exc:
+        rows = []
+        if errors is not None:
+            errors.append("snapshot: %s" % exc)
+    for kind in kinds:
+        rows += fetch_historical(patterns, start, end, kind=kind, offline=offline,
                                  errors=errors)
     seen, out = set(), []
     for r in rows:
+        if not start <= r["date"] <= end:
+            continue
         key = (r["date"], r["symbol"], r["client"], r["side"], r["quantity"], r["value"])
         if key in seen:
             continue
@@ -271,15 +283,20 @@ def aggregate(rows):
 
 def copy_weights(symbols, top=None, min_pct=0.0, exclude=()):
     """Positive net-buy symbols renormalised to 100 (2 decimals)."""
+    if top is not None and (isinstance(top, bool) or not isinstance(top, int) or top < 1):
+        raise IndiaError("top must be a positive integer")
+    if isinstance(min_pct, bool) or not math.isfinite(min_pct) or not 0 <= min_pct <= 100:
+        raise IndiaError("min-pct must be between 0 and 100")
+    symbols = sorted(symbols, key=lambda s: (-s["net"], s["symbol"]))
     exclude = {str(e).upper() for e in exclude}
-    total_pos = sum(s["net"] for s in symbols if s["net"] > 0)
+    total_pos = sum(s["net"] for s in symbols if s["net"] > 0 and s.get("net_qty", 1) > 0)
     if total_pos <= 0:
         raise IndiaError("no net accumulation to copy: every symbol in the window "
                          "was sold or flat")
     kept, skipped = [], []
     for s in symbols:
         pct = 100.0 * s["net"] / total_pos
-        if s["net"] <= 0:
+        if s["net"] <= 0 or s.get("net_qty", 1) <= 0:
             skipped.append({"ticker": s["symbol"], "why": "net seller in the window"})
         elif s["symbol"] in exclude:
             skipped.append({"ticker": s["symbol"], "why": "excluded by you"})
@@ -349,10 +366,21 @@ def fetch_shareholdings(symbol, offline=None):
     if not out:
         raise IndiaError("no shareholding pattern for %s in NSE's master (checked %d "
                          "rows). Is it listed on NSE?" % (symbol, len(rows or [])))
+    # Never add percentages from different quarterly snapshots together.
+    dated = [(parse_date(r["as_of"]), r) for r in out]
+    latest_date = max((d for d, _ in dated if d is not None), default=None)
+    if latest_date is not None:
+        out = [r for d, r in dated if d == latest_date]
+    unique = {}
+    for r in out:
+        unique[(r["category"], r["pct"])] = r
+    out = list(unique.values())
     company, as_of = out[0]["company"], out[0]["as_of"]
     buckets = {"promoters": 0.0, "fii": 0.0, "dii": 0.0, "government": 0.0, "public": 0.0}
     for r in out:
         buckets[bucket_for(r["category"])] += r["pct"]
+    if sum(buckets.values()) > 100.1:
+        raise IndiaError("shareholding categories overlap or exceed 100%; read the source filing")
     return {"symbol": symbol, "company": company, "as_of": as_of,
             "buckets": {k: round(v, 2) for k, v in buckets.items()}, "rows": out}
 
@@ -478,10 +506,17 @@ def main(argv=None):
 
 
 def _window_dates(args):
+    for field in ("to", "days_from"):
+        if getattr(args, field, None) and parse_date(getattr(args, field)) is None:
+            raise IndiaError("invalid date for %s" % field)
+    if getattr(args, "days", 90) < 0:
+        raise IndiaError("days must be nonnegative")
     end = parse_date(getattr(args, "to", None)) or _dt.date.today()
     start = parse_date(getattr(args, "days_from", None))
     if start is None:
         start = end - _dt.timedelta(days=getattr(args, "days", 90))
+    if start > end:
+        raise IndiaError("window start must not follow its end")
     return start, end
 
 
@@ -491,6 +526,7 @@ def _run(args):
         hits = find_bundled(query) if query else load_investors()
         if args.json:
             print(json.dumps(hits, indent=2))
+            return 0 if hits else 1
         elif not hits:
             print("No bundled investor matched %r. Use --client with the exact "
                   "settlement client name you saw on a deal." % query)
@@ -509,11 +545,7 @@ def _run(args):
     if args.cmd in ("bulk", "block"):
         kinds = ("bulk",) if args.cmd == "bulk" else ("block",)
         errors = []
-        rows = fetch_snapshot(patterns, kinds=kinds, offline=offline)
-        if args.cmd == "bulk":
-            rows += fetch_historical(patterns, start, end, kind="bulk",
-                                     offline=offline, errors=errors)
-        rows = [r for r in rows if start <= r["date"] <= end]
+        rows = collect_deals(patterns, start, end, kinds=kinds, offline=offline, errors=errors)
         dedup = collect_dedup(rows)
         symbols, clients = aggregate(dedup)
         if args.json:
@@ -538,10 +570,7 @@ def _run(args):
 
     patterns = client_patterns(args.investor)
     errors = []
-    rows = fetch_snapshot(patterns, kinds=("bulk", "block"), offline=offline)
-    rows += fetch_historical(patterns, start, end, kind="bulk", offline=offline,
-                             errors=errors)
-    rows = [r for r in rows if start <= r["date"] <= end]
+    rows = collect_deals(patterns, start, end, offline=offline, errors=errors)
     dedup = collect_dedup(rows)
     symbols, _ = aggregate(dedup)
     weights, skipped = copy_weights(symbols, top=args.top, min_pct=args.min_pct,
@@ -558,16 +587,13 @@ def _run(args):
         "weights": weights,
         "skipped": skipped,
         "caveats": CAVEATS,
+        "notes": errors,
+        "complete": not errors,
     }
     if args.json or args.dry_run:
         print(json.dumps(targets, indent=2))
     if not args.dry_run:
-        folder = os.path.dirname(args.out)
-        if folder:
-            os.makedirs(folder, exist_ok=True)
-        with open(args.out, "w", encoding="utf-8") as fh:
-            json.dump(targets, fh, indent=2)
-            fh.write("\n")
+        atomic_write_json(args.out, targets)
         if not args.json:
             print("wrote %s" % args.out)
             for w in weights:

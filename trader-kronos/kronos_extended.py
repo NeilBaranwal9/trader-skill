@@ -1,25 +1,16 @@
 #!/usr/bin/env python3
-"""Extended Kronos predictor for trader-kronos. Patches Kronos-base to 2048+ context.
+"""Kronos Monte Carlo research forecasts in the input price units.
 
-Reverse-engineers the Kronos-base model (NeoQuasar, 102.3M params, 12 layers,
-d_model=832, d_ff=2048, 16 heads, RoPE) and its BSQ tokenizer
-(d_in=6, d_model=256, s1_bits=10, s2_bits=10) to:
-
-  Patch 1: Scale RoPE frequencies with a dynamic NTK-aware base so the
-           transformer extrapolates cleanly to 2048+ tokens.
-  Patch 2: Encode arbitrary-length inputs via overlapped rolling-window
-           BSQ tokenization (window=512, stride=256), stitching (s1,s2)
-           token streams and denormalizing with the terminal window's stats.
-  Patch 3: Extract M independent Monte Carlo trajectories from the dual
-           s1/s2 heads and compute trading probabilities.
-  Patch 4: Generate future NSE IST timestamps that respect market hours
-           (09:15-15:30, pre-open 09:00-09:15) and the NSE holiday calendar.
-
-Standard library plus torch/numpy/pandas (available on this machine).
+The default context is the 512-bar training length. Longer contexts use
+experimental rotary frequency scaling and overlapping tokenization; they
+have not been validated for predictive accuracy. No attention-temperature
+compensation is applied. Historical timestamps must be actual completed
+bars. Every target frequency is conditional on a filled entry.
 """
 
 import datetime as _dt
 import json
+import hashlib
 import math
 import os
 import sys
@@ -43,7 +34,7 @@ try:
 except ImportError:
     HAS_TORCH = False
 
-DEFAULT_MAX_CONTEXT = 2048
+DEFAULT_MAX_CONTEXT = 512
 TRAIN_CONTEXT = 512
 PRICE_COLS = ["open", "high", "low", "close"]
 VOL_COL = "volume"
@@ -66,35 +57,37 @@ NSE_HOLIDAYS_2026 = {
 
 
 def is_nse_trading_day(d):
+    if d.year != 2026:
+        raise KronosExtendedError("NSE holiday calendar only covers 2026; provide a verified calendar for %d" % d.year)
     if d.weekday() >= 5:
         return False
     return d.isoformat() not in NSE_HOLIDAYS_2026
 
 
 def next_trading_time(ts, freq_minutes=5):
-    """The next valid NSE 5-minute bar time after ts (IST market hours only)."""
-    step = _dt.timedelta(minutes=freq_minutes)
-    ts = ts + step
-    for _ in range(100):
-        d = ts.date()
-        if not is_nse_trading_day(d):
-            nd = d + _dt.timedelta(days=1)
-            ts = _dt.datetime(nd.year, nd.month, nd.day) + _dt.timedelta(hours=9, minutes=15)
-            continue
-        if ts.hour < 9 or (ts.hour == 9 and ts.minute < 15):
-            ts = _dt.datetime(d.year, d.month, d.day) + _dt.timedelta(hours=9, minutes=15)
-            continue
-        if ts.hour > 15 or (ts.hour == 15 and ts.minute > 30):
-            nd = d + _dt.timedelta(days=1)
-            ts = _dt.datetime(nd.year, nd.month, nd.day) + _dt.timedelta(hours=9, minutes=15)
-            continue
-        return ts
-    return ts
-
+    """Next NSE bar opening on a grid anchored at 09:15 IST; close is excluded."""
+    if not isinstance(freq_minutes, int) or isinstance(freq_minutes, bool) or not 1 <= freq_minutes <= 375:
+        raise KronosExtendedError("freq_minutes must be an integer from 1 through 375")
+    ist = _dt.timezone(_dt.timedelta(hours=5, minutes=30))
+    aware = ts.tzinfo is not None
+    local = ts.astimezone(ist) if aware else ts.replace(tzinfo=ist)
+    for _ in range(370):
+        d = local.date()
+        opening = _dt.datetime.combine(d, _dt.time(9, 15), tzinfo=ist)
+        close = _dt.datetime.combine(d, _dt.time(15, 30), tzinfo=ist)
+        if is_nse_trading_day(d):
+            steps = max(0, math.floor((local - opening).total_seconds() / (60 * freq_minutes)) + 1)
+            candidate = opening + _dt.timedelta(minutes=steps * freq_minutes)
+            if candidate < close:
+                return candidate if aware else candidate.replace(tzinfo=None)
+        local = _dt.datetime.combine(d + _dt.timedelta(days=1), _dt.time(0), tzinfo=ist)
+    raise KronosExtendedError("Could not find a trading session within one year")
 
 def generate_nse_future_timestamps(last_ts, pred_len, freq_minutes=5):
     """pred_len future NSE bar timestamps, strictly inside 09:15-15:30 IST
     on valid trading days, skipping weekends and all NSE holidays."""
+    if not isinstance(pred_len, int) or isinstance(pred_len, bool) or pred_len < 1:
+        raise KronosExtendedError("pred_len must be a positive integer")
     out = []
     ts = last_ts
     for _ in range(pred_len):
@@ -117,10 +110,13 @@ def compute_ntk_rope_params(target_context, train_context=TRAIN_CONTEXT, dim=52)
     catastrophic degradation of naive extrapolation.
 
     theta' = theta * alpha^(d / (d - 2)) where alpha = target / train.
-    The attention temperature is scaled by m = 0.1 * ln(alpha) + 1.0 to
-    counteract the entropy increase from longer contexts.
+    The second return value is the theoretical m = 0.1 * ln(alpha) + 1.0
+    factor sometimes proposed for long contexts. It is diagnostic only:
+    apply_rope_scaling does not apply temperature compensation and reports 1.0.
 
-    Returns (scaled_base, attention_temperature)."""
+    Returns (scaled_base, theoretical_attention_temperature)."""
+    if target_context <= 0 or train_context <= 0 or dim <= 2:
+        raise KronosExtendedError("contexts must be positive and rotary dim must exceed two")
     alpha = float(target_context) / float(train_context)
     if alpha <= 1.0:
         return 10000.0, 1.0
@@ -130,92 +126,59 @@ def compute_ntk_rope_params(target_context, train_context=TRAIN_CONTEXT, dim=52)
 
 
 def apply_rope_scaling(model, target_context, train_context=TRAIN_CONTEXT):
-    """Monkey-patch the RotaryPositionalEmbedding instances inside a Kronos
-    model to use NTK-scaled frequencies and attention temperature.
-
-    This does NOT touch any pretrained weights; it only changes the
-    non-parameter frequency computation and the softmax temperature."""
+    """Experimental RoPE frequency scaling. Attention temperature stays 1.0."""
     if not HAS_TORCH:
         raise KronosExtendedError("torch is required for RoPE scaling")
-    scaled_base, attn_temp = compute_ntk_rope_params(target_context, train_context)
-    for block in model.transformer:
-        rope = block.self_attn.rotary
-        head_dim = rope.inv_freq.shape[0] * 2
-        rope.inv_freq = 1.0 / (scaled_base ** (
-            torch.arange(0, head_dim, 2, dtype=torch.float32, device=rope.inv_freq.device) / head_dim))
-        rope.seq_len_cached = None
+    ropes = [block.self_attn.rotary for block in model.transformer]
     if hasattr(model, "dep_layer") and hasattr(model.dep_layer, "cross_attn"):
-        rope2 = model.dep_layer.cross_attn.rotary
-        head_dim = rope2.inv_freq.shape[0] * 2
-        rope2.inv_freq = 1.0 / (scaled_base ** (
-            torch.arange(0, head_dim, 2, dtype=torch.float32, device=rope2.inv_freq.device) / head_dim))
-        rope2.seq_len_cached = None
-    return scaled_base, attn_temp
-
-
-# ---------------------------------------------------------------- patch 2: windowed tokenizer
+        ropes.append(model.dep_layer.cross_attn.rotary)
+    scaled_base = 10000.0
+    for rope in ropes:
+        head_dim = rope.inv_freq.shape[0] * 2
+        scaled_base, _ = compute_ntk_rope_params(target_context, train_context, head_dim)
+        rope.inv_freq = 1.0 / (scaled_base ** (torch.arange(0, head_dim, 2,
+            dtype=torch.float32, device=rope.inv_freq.device) / head_dim))
+        rope.seq_len_cached = None
+    return scaled_base, 1.0
 
 def rolling_window_encode(tokenizer, data, window=TRAIN_CONTEXT, stride=256):
-    """Encode an arbitrary-length [T, 6] array into a unified (s1, s2) token
-    stream using overlapped rolling windows, normalizing each local regime
-    independently.
-
-    Returns (s1_ids, s2_ids, terminal_mean, terminal_std) where the ids are
-    [1, T] tensors and the stats come from the terminal (most recent) window."""
+    """Encode windows with one shared normalization and exact overlap trimming."""
     if not HAS_TORCH:
         raise KronosExtendedError("torch is required for tokenization")
-    n = data.shape[0]
-    if n <= window:
-        mean = data.mean(axis=0)
-        std = data.std(axis=0) + 1e-5
-        x = (data - mean) / std
-        x = np.clip(x, -CLIP, CLIP)[np.newaxis, :].astype(np.float32)
-        t = torch.from_numpy(x)
-        s1_ids, s2_ids = tokenizer.encode(t, half=True)
-        return s1_ids, s2_ids, mean, std
-
-    starts = list(range(0, n - window + 1, stride))
-    if starts[-1] != n - window:
-        starts.append(n - window)
-
-    all_s1 = []
-    all_s2 = []
-    terminal_mean = None
-    terminal_std = None
-    for i, start in enumerate(starts):
-        chunk = data[start:start + window]
-        mean = chunk.mean(axis=0)
-        std = chunk.std(axis=0) + 1e-5
-        if i == len(starts) - 1:
-            terminal_mean = mean
-            terminal_std = std
-        x = (chunk - mean) / std
-        x = np.clip(x, -CLIP, CLIP)[np.newaxis, :].astype(np.float32)
-        t = torch.from_numpy(x)
-        s1, s2 = tokenizer.encode(t, half=True)
-        if i == 0:
-            all_s1.append(s1)
-            all_s2.append(s2)
-        else:
-            overlap = window - stride
-            all_s1.append(s1[:, overlap:])
-            all_s2.append(s2[:, overlap:])
-
-    s1_ids = torch.cat(all_s1, dim=1)
-    s2_ids = torch.cat(all_s2, dim=1)
-    if s1_ids.shape[1] > n:
-        s1_ids = s1_ids[:, -n:]
-        s2_ids = s2_ids[:, -n:]
-    return s1_ids, s2_ids, terminal_mean, terminal_std
-
+    data = np.asarray(data, dtype=np.float32)
+    if data.ndim != 2 or data.shape[0] == 0 or data.shape[1] != 6 or not np.isfinite(data).all():
+        raise KronosExtendedError("tokenizer input must be a finite, nonempty [T, 6] array")
+    if not isinstance(window, int) or not isinstance(stride, int) or not 0 < stride <= window:
+        raise KronosExtendedError("require 0 < stride <= window")
+    n = len(data)
+    mean, std = data.mean(axis=0), data.std(axis=0) + 1e-5
+    normalized = np.clip((data - mean) / std, -CLIP, CLIP)
+    starts = list(range(0, max(n - window, 0) + 1, stride))
+    if starts[-1] != max(n - window, 0):
+        starts.append(max(n - window, 0))
+    try:
+        device = next(tokenizer.parameters()).device
+    except (AttributeError, StopIteration):
+        device = "cpu"
+    streams, covered = [[], []], 0
+    with torch.inference_mode():
+        for start in starts:
+            end = min(start + window, n)
+            ids = tokenizer.encode(torch.from_numpy(normalized[start:end][None]).to(device), half=True)
+            overlap = max(0, covered - start)
+            for stream, token_ids in zip(streams, ids):
+                stream.append(token_ids[:, overlap:])
+            covered = end
+    return torch.cat(streams[0], dim=1), torch.cat(streams[1], dim=1), mean, std
 
 def windowed_decode(tokenizer, s1_ids, s2_ids, mean, std, window=TRAIN_CONTEXT):
     """Decode (s1, s2) token tensors back to [T, 6] price arrays using the
     supplied terminal-window normalization statistics."""
     if not HAS_TORCH:
         raise KronosExtendedError("torch is required for decoding")
-    z = tokenizer.decode([s1_ids, s2_ids], half=True)
-    arr = z.squeeze(0).cpu().numpy()
+    with torch.inference_mode():
+        z = tokenizer.decode([s1_ids, s2_ids], half=True)
+        arr = z.squeeze(0).cpu().numpy()
     return arr * std + mean
 
 
@@ -227,12 +190,21 @@ def monte_carlo_trajectories(model, tokenizer, s1_ids, s2_ids, x_stamp, y_stamp,
     """Generate M independent future K-line trajectories by sampling from the
     dual (s1, s2) heads autoregressively.
 
-    Returns a numpy array of shape [M, pred_len, 6] with raw (pre-normalization)
-    predictions."""
+    Returns normalized predictions of shape [M, pred_len, 6]."""
     if not HAS_TORCH:
         raise KronosExtendedError("torch is required for Monte Carlo")
     model.eval()
-    with torch.no_grad():
+    if any(not isinstance(v, int) or isinstance(v, bool) for v in (pred_len, num_samples, max_context)):
+        raise KronosExtendedError("prediction length, samples and context must be integers")
+    if pred_len < 1 or pred_len > TRAIN_CONTEXT or num_samples < 1 or max_context < 1:
+        raise KronosExtendedError("invalid prediction length, sample count or context")
+    if not math.isfinite(temperature) or temperature <= 0 or not 0 < top_p <= 1:
+        raise KronosExtendedError("temperature must be positive and 0 < top_p <= 1")
+    if s1_ids.ndim != 2 or s1_ids.shape[0] != 1 or s1_ids.shape[1] == 0 or s2_ids.shape != s1_ids.shape:
+        raise KronosExtendedError("token streams must have matching nonempty [1, length] shapes")
+    if x_stamp.shape[1] != s1_ids.shape[1] or y_stamp.shape[1] != pred_len:
+        raise KronosExtendedError("token and timestamp lengths must match")
+    with torch.inference_mode():
         batch_s1 = s1_ids.repeat(num_samples, 1)
         batch_s2 = s2_ids.repeat(num_samples, 1)
         batch_xstamp = x_stamp.repeat(num_samples, 1, 1)
@@ -249,7 +221,8 @@ def monte_carlo_trajectories(model, tokenizer, s1_ids, s2_ids, x_stamp, y_stamp,
         ctx_len = ctx_s1.shape[1]
 
         for i in range(pred_len):
-            cur_stamp = full_stamp[:, :ctx_len + i, :].contiguous()
+            context_end = s1_ids.shape[1] + i
+            cur_stamp = full_stamp[:, max(0, context_end - max_context):context_end, :].contiguous()
             if ctx_len + i <= max_context:
                 in_s1 = ctx_s1[:, :ctx_len + i] if i > 0 else ctx_s1
                 in_s2 = ctx_s2[:, :ctx_len + i] if i > 0 else ctx_s2
@@ -295,7 +268,7 @@ def monte_carlo_trajectories(model, tokenizer, s1_ids, s2_ids, x_stamp, y_stamp,
 
         full_s1 = torch.cat([batch_s1[:, -max_context:], gen_s1], dim=1)
         full_s2 = torch.cat([batch_s2[:, -max_context:], gen_s2], dim=1)
-        z = tokenizer.decode([full_s1, full_s2], half=True)
+        z = tokenizer.decode([full_s1[:, -TRAIN_CONTEXT:], full_s2[:, -TRAIN_CONTEXT:]], half=True)
         arr = z.cpu().numpy()
         arr = arr[:, -pred_len:, :]
 
@@ -303,77 +276,69 @@ def monte_carlo_trajectories(model, tokenizer, s1_ids, s2_ids, x_stamp, y_stamp,
 
 
 def compute_trading_probabilities(trajectories, mean, std, entry_price,
-                                  tp1_price, tp2_price, sl_price, direction="buy"):
-    """From [M, pred_len, 6] raw trajectories, compute the probability that
-    price hits TP1 before SL, TP2 before SL, and the stop-hunt probability
-    (a wick sweeps the OB distal edge but the body closes back inside).
+                                  tp1_price, tp2_price, sl_price, direction="buy",
+                                  entry_mode="filled"):
+    """Evaluate entry before exit, then conservative first-passage frequencies.
 
-    All trajectories are denormalized with the terminal-window stats before
-    evaluation."""
-    denorm = trajectories * (std + 1e-5) + mean
-    M = denorm.shape[0]
-    tp1_count = 0
-    tp2_count = 0
-    sl_count = 0
-    stop_hunt_count = 0
-    displacement_count = 0
+    ``filled`` evaluates an existing position. ``limit`` waits for a future
+    bar to reach the planned entry. Target frequencies are conditional on
+    the filled sample subset; unconditional frequencies and fill probability
+    are returned separately. Same-bar stop/target collisions use stop first.
+    """
+    levels = (entry_price, tp1_price, tp2_price, sl_price)
+    if direction not in ("buy", "sell") or not all(math.isfinite(v) and v > 0 for v in levels):
+        raise KronosExtendedError("invalid direction or non-positive/non-finite levels")
+    if entry_mode not in ("filled", "limit"):
+        raise KronosExtendedError("entry_mode must be filled or limit")
+    ordered = sl_price < entry_price < tp1_price <= tp2_price if direction == "buy" else tp2_price <= tp1_price < entry_price < sl_price
+    if not ordered:
+        raise KronosExtendedError("stop and targets must be on their correct sides of entry")
+    denorm = np.asarray(trajectories) * np.asarray(std) + np.asarray(mean)
+    if denorm.ndim != 3 or denorm.shape[0] == 0 or denorm.shape[1] == 0 or denorm.shape[2] < 4 or not np.isfinite(denorm).all():
+        raise KronosExtendedError("trajectories must be a finite, nonempty [samples, bars, features] array")
+    wins1 = wins2 = stops = hunts = displacements = ambiguous = filled_count = 0
+    for path in denorm:
+        filled = entry_mode == "filled"
+        hit1 = hit2 = stopped = hunt = displaced = collision = False
+        for o, h, l, c in path[:, :4]:
+            if min(o, h, l, c) <= 0 or h < max(o, l, c) or l > min(o, h, c):
+                raise KronosExtendedError("forecast contains invalid OHLC prices")
+            favorable_known = True
+            if not filled:
+                reaches_entry = l <= entry_price if direction == "buy" else h >= entry_price
+                if not reaches_entry:
+                    continue
+                filled = True
+                # A gap/better open fills before the bar's extremes. If the
+                # limit fills only on a wick, an earlier target is unknowable.
+                favorable_known = o <= entry_price if direction == "buy" else o >= entry_price
+            stop = l <= sl_price if direction == "buy" else h >= sl_price
+            target1 = h >= tp1_price if direction == "buy" else l <= tp1_price
+            target2 = h >= tp2_price if direction == "buy" else l <= tp2_price
+            if stop:
+                hunt = c > sl_price if direction == "buy" else c < sl_price
+                collision = target2 or (target1 and not hit1)
+                stopped = True
+                break
+            if favorable_known:
+                hit1, hit2 = hit1 or target1, hit2 or target2
+            displaced = displaced or (c > entry_price * 1.005 if direction == "buy" else c < entry_price * 0.995)
+            if hit2:
+                break
+        filled_count += filled
+        wins1 += hit1; wins2 += hit2; stops += stopped
+        hunts += hunt; displacements += displaced; ambiguous += collision
+    count = len(denorm)
+    conditional = lambda value: round(value / filled_count, 4) if filled_count else 0.0
+    return {"win_prob_tp1": conditional(wins1), "win_prob_tp2": conditional(wins2),
+            "sl_prob": conditional(stops), "stop_hunt_prob": conditional(hunts),
+            "displacement_prob": conditional(displacements), "sample_count": count,
+            "filled_samples": filled_count, "fill_probability": round(filled_count / count, 4),
+            "unconditional_win_prob_tp1": round(wins1 / count, 4),
+            "unconditional_win_prob_tp2": round(wins2 / count, 4),
+            "ambiguous_bar_fraction": conditional(ambiguous), "entry_mode": entry_mode,
+            "interpretation": "uncalibrated Monte Carlo frequencies; target/stop frequencies conditional on filled samples; zero when none fill; stop-first collisions"}
 
-    for m in range(M):
-        hit_tp1 = False
-        hit_sl = False
-        hunt = False
-        displaced = False
-        for t in range(denorm.shape[1]):
-            o, h, l, c = denorm[m, t, 0], denorm[m, t, 1], denorm[m, t, 2], denorm[m, t, 3]
-            if direction == "buy":
-                if l <= sl_price:
-                    if c > sl_price:
-                        hunt = True
-                    else:
-                        hit_sl = True
-                        break
-                if h >= tp1_price:
-                    hit_tp1 = True
-                if h >= tp2_price:
-                    tp2_count += 1
-                    break
-                if c > entry_price * 1.005:
-                    displaced = True
-            else:
-                if h >= sl_price:
-                    if c < sl_price:
-                        hunt = True
-                    else:
-                        hit_sl = True
-                        break
-                if l <= tp1_price:
-                    hit_tp1 = True
-                if l <= tp2_price:
-                    tp2_count += 1
-                    break
-                if c < entry_price * 0.995:
-                    displaced = True
-
-        if hit_tp1:
-            tp1_count += 1
-        if hit_sl:
-            sl_count += 1
-        if hunt:
-            stop_hunt_count += 1
-        if displaced:
-            displacement_count += 1
-
-    return {
-        "win_prob_tp1": round(tp1_count / M, 4),
-        "win_prob_tp2": round(tp2_count / M, 4),
-        "stop_hunt_prob": round(stop_hunt_count / M, 4),
-        "displacement_prob": round(displacement_count / M, 4),
-        "sl_prob": round(sl_count / M, 4),
-        "sample_count": M,
-    }
-
-
-# ---------------------------------------------------------------- the extended predictor
 
 class KronosExtendedPredictor:
     """The reverse-engineered Kronos-base model patched for 2048+ context
@@ -395,13 +360,18 @@ class KronosExtendedPredictor:
             raise KronosExtendedError(
                 "PyTorch is required but not installed. "
                 "Install with: pip install torch")
+        if not isinstance(max_context, int) or isinstance(max_context, bool) or max_context < 1:
+            raise KronosExtendedError("max_context must be a positive integer")
         self.max_context = max_context
         self.device = device or ("cuda:0" if torch.cuda.is_available() else "cpu")
         self.model = None
         self.tokenizer = None
         self.scaled_base = None
         self.attn_temp = None
-        self._load(model_dir)
+        try:
+            self._load(model_dir)
+        except (ImportError, OSError, ValueError) as exc:
+            raise KronosExtendedError("Kronos unavailable: install dependencies and local model/tokenizer weights (%s)" % exc) from exc
 
     def get_cached_forecast(self, symbol, timeframe, last_closed_ts):
         """Return the cached forecast if the last closed candle timestamp
@@ -419,43 +389,38 @@ class KronosExtendedPredictor:
 
     def forecast_cached(self, df, last_timestamp, symbol="unknown",
                         timeframe="15m", pred_len=24, num_samples=30,
-                        temperature=0.85, top_p=0.90, freq_minutes=15):
-        """Like forecast() but only runs PyTorch inference when a new
-        candle has closed. On intermediate ticks, returns the cached
-        Monte Carlo summary (p10, p50, p90, prob_up, expected_return_pct)."""
+                        temperature=0.85, top_p=0.90, freq_minutes=15, market="equity"):
+        """Cache by closed input content, market, model and sampling options."""
+        import pandas as pd
         from trader_india_utils import get_closed_candles
-        candles_list = df.to_dict("records") if hasattr(df, "to_dict") else df
-        closed = get_closed_candles(candles_list)
+        frame = df.copy() if hasattr(df, "columns") else pd.DataFrame(df)
+        if "timestamp" not in frame and isinstance(frame.index, pd.DatetimeIndex):
+            frame["timestamp"] = frame.index
+        closed = get_closed_candles(frame.to_dict("records"), interval=timeframe)
         if not closed:
             return None
-        last_closed_ts = closed[-1].get("timestamp", last_timestamp)
-
-        cached = self.get_cached_forecast(symbol, timeframe, last_closed_ts)
-        if cached is not None:
-            return cached
-
-        full = self.forecast(df, last_timestamp, pred_len=pred_len,
-                             num_samples=num_samples,
-                             temperature=temperature, top_p=top_p,
-                             freq_minutes=freq_minutes)
-        trajs = full["trajectories"]
-        closes = trajs[:, :, 3]
-        p10 = float(np.percentile(closes[:, -1], 10))
-        p50 = float(np.percentile(closes[:, -1], 50))
-        p90 = float(np.percentile(closes[:, -1], 90))
-        prob_up = float((closes[:, -1] > closes[:, 0]).mean())
-        current = float(closes[0, 0]) if closes.shape[1] > 0 else 0
-        expected_return_pct = round((p50 / max(current, 1e-9) - 1) * 100, 4) if current else 0
-        summary = {
-            "p10": round(p10, 2), "p50": round(p50, 2), "p90": round(p90, 2),
-            "prob_up": round(prob_up, 4),
-            "expected_return_pct": expected_return_pct,
-            "pred_len": pred_len, "num_samples": num_samples,
-            "last_closed_ts": str(last_closed_ts),
-            "mean_trajectory": full["mean_trajectory"],
-            "timestamps": full["timestamps"],
-        }
-        self.store_forecast(symbol, timeframe, last_closed_ts, summary)
+        frame = pd.DataFrame(closed)
+        last_closed_ts = closed[-1]["timestamp"]
+        digest = hashlib.sha256(frame.to_json(date_format="iso").encode()).hexdigest()
+        key = (symbol, timeframe, str(last_closed_ts), market, self.max_context,
+               id(self.model), pred_len, num_samples, temperature, top_p, freq_minutes, digest)
+        if key in self._forecast_cache:
+            return self._forecast_cache[key]
+        full = self.forecast(frame, last_closed_ts, pred_len=pred_len, num_samples=num_samples,
+                             temperature=temperature, top_p=top_p, freq_minutes=freq_minutes, market=market)
+        closes = full["trajectories"][:, :, 3]
+        p10, p50, p90 = [float(np.percentile(closes[:, -1], q)) for q in (10, 50, 90)]
+        current = float(closed[-1]["close"])
+        summary = {"p10": p10, "p50": p50, "p90": p90,
+                   "prob_up": float((closes[:, -1] > current).mean()),
+                   "expected_return_pct": (p50 / current - 1) * 100,
+                   "pred_len": pred_len, "num_samples": num_samples,
+                   "last_closed_ts": str(last_closed_ts), "reference_price": current,
+                   "mean_trajectory": full["mean_trajectory"], "timestamps": full["timestamps"],
+                   "interpretation": "uncalibrated Monte Carlo frequencies"}
+        self._forecast_cache[key] = summary
+        while len(self._forecast_cache) > 50:
+            self._forecast_cache.pop(next(iter(self._forecast_cache)))
         return summary
 
     def _load(self, model_dir=None):
@@ -465,25 +430,23 @@ class KronosExtendedPredictor:
             model_dir = os.path.join(os.environ.get("USERPROFILE", os.path.expanduser("~")),
                                     ".cache", "kronos")
 
-        base_dir = None
-        tok_dir = None
-        for d in os.listdir(model_dir):
-            if d == "models--NeoQuasar--Kronos-base":
-                snap = os.path.join(model_dir, d, "snapshots")
-                for s in os.listdir(snap):
-                    base_dir = os.path.join(snap, s)
-            elif d == "models--NeoQuasar--Kronos-Tokenizer-base":
-                snap = os.path.join(model_dir, d, "snapshots")
-                for s in os.listdir(snap):
-                    tok_dir = os.path.join(snap, s)
-
-        if base_dir is None or tok_dir is None:
-            raise KronosExtendedError(
-                "Kronos model weights not found in %s. Download with: "
-                "python -c \"from huggingface_hub import snapshot_download; "
-                "snapshot_download('NeoQuasar/Kronos-base', cache_dir='%s'); "
-                "snapshot_download('NeoQuasar/Kronos-Tokenizer-base', cache_dir='%s')\""
-                % (model_dir, model_dir, model_dir))
+        def snapshot(repo):
+            root = os.path.join(model_dir, "models--NeoQuasar--" + repo)
+            reference = os.path.join(root, "refs", "main")
+            if os.path.isfile(reference):
+                with open(reference, encoding="utf-8") as fh:
+                    revision = fh.read().strip()
+                if revision and os.path.basename(revision) == revision:
+                    candidate = os.path.join(root, "snapshots", revision)
+                    if os.path.isdir(candidate):
+                        return candidate
+            folder = os.path.join(root, "snapshots")
+            candidates = sorted(os.path.join(folder, name) for name in os.listdir(folder)
+                                if os.path.isdir(os.path.join(folder, name))) if os.path.isdir(folder) else []
+            if len(candidates) == 1:
+                return candidates[0]
+            raise KronosExtendedError("No unambiguous local %s weights under %s; download a pinned snapshot" % (repo, model_dir))
+        base_dir, tok_dir = snapshot("Kronos-base"), snapshot("Kronos-Tokenizer-base")
 
         self.model = Kronos.from_pretrained(base_dir)
         self.tokenizer = KronosTokenizer.from_pretrained(tok_dir)
@@ -496,80 +459,77 @@ class KronosExtendedPredictor:
             self.model, self.max_context)
 
     def forecast(self, df, last_timestamp, pred_len=24, num_samples=30,
-                 temperature=0.85, top_p=0.90, freq_minutes=5):
-        """Generate a Monte Carlo forecast.
-
-        Args:
-            df: pandas DataFrame with [open, high, low, close, volume, amount]
-                columns. Any length; longer than 512 is handled by the
-                overlapped rolling-window tokenizer.
-            last_timestamp: the datetime of the last bar.
-            pred_len: number of future bars to predict.
-            num_samples: Monte Carlo trajectory count (30-50 recommended).
-            temperature: sampling temperature (0.85 recommended).
-            top_p: nucleus sampling threshold (0.90 recommended).
-            freq_minutes: bar interval in minutes (5 for NSE 5m bars).
-
-        Returns dict with:
-            - 'probabilities': win_prob_tp1, win_prob_tp2, stop_hunt_prob,
-              displacement_prob, sl_prob
-            - 'mean_trajectory': [pred_len, 6] mean of all MC samples
-            - 'trajectories': [M, pred_len, 6] raw predictions
-            - 'timestamps': list of NSE IST datetimes
-            - 'scaled_rope_base': the NTK-scaled base
-            - 'attention_temperature': the temperature scaling
-        """
+                 temperature=0.85, top_p=0.90, freq_minutes=5, market="equity"):
+        """Forecast in input price units using actual closed historical timestamps."""
+        if any(not isinstance(v, int) or isinstance(v, bool) or v < 1 for v in (pred_len, num_samples, freq_minutes)) or pred_len > TRAIN_CONTEXT:
+            raise KronosExtendedError("positive integer lengths/samples/interval required; pred_len <= 512")
+        if not math.isfinite(temperature) or temperature <= 0 or not 0 < top_p <= 1:
+            raise KronosExtendedError("temperature must be positive and 0 < top_p <= 1")
         import pandas as pd
-
+        from trader_india_utils import get_closed_candles
+        if market not in ("equity", "crypto"):
+            raise KronosExtendedError("market must be equity or crypto")
+        frame = df.copy() if hasattr(df, "columns") else pd.DataFrame(df)
+        if "timestamp" not in frame and isinstance(frame.index, pd.DatetimeIndex):
+            frame["timestamp"] = frame.index
+        if "timestamp" not in frame:
+            raise KronosExtendedError("provide actual historical timestamps in a column or DatetimeIndex")
+        records = get_closed_candles(frame.to_dict("records"), interval="%dm" % freq_minutes)
+        if not records:
+            raise KronosExtendedError("no closed historical candles")
+        frame = pd.DataFrame(records).tail(self.max_context)
         cols = PRICE_COLS + [VOL_COL, AMT_COL]
-        if not all(c in df.columns for c in PRICE_COLS):
+        if not all(c in frame for c in PRICE_COLS):
             raise KronosExtendedError("df needs open/high/low/close columns")
-        _df = df.copy()
-        if VOL_COL not in _df.columns:
-            _df[VOL_COL] = 0.0
-        if AMT_COL not in _df.columns:
-            _df[AMT_COL] = _df[VOL_COL] * _df[PRICE_COLS].mean(axis=1)
-        data = _df[cols].values.astype(np.float32)
-
-        s1_ids, s2_ids, mean, std = rolling_window_encode(
-            self.tokenizer, data, window=TRAIN_CONTEXT,
-            stride=TRAIN_CONTEXT // 2)
-        s1_ids = s1_ids.to(self.device)
-        s2_ids = s2_ids.to(self.device)
-
-        y_timestamps = generate_nse_future_timestamps(last_timestamp, pred_len, freq_minutes)
-        x_ts_list = pd.date_range(end=last_timestamp, periods=len(df), freq="%dmin" % freq_minutes)
-        x_stamp = torch.from_numpy(calc_time_stamps(x_ts_list)).unsqueeze(0).to(self.device)
-        y_stamp = torch.from_numpy(calc_time_stamps(y_timestamps)).unsqueeze(0).to(self.device)
-
-        trajectories = monte_carlo_trajectories(
-            self.model, self.tokenizer, s1_ids, s2_ids, x_stamp, y_stamp,
-            pred_len=pred_len, num_samples=num_samples,
-            temperature=temperature, top_p=top_p,
-            max_context=self.max_context)
-
-        mean_traj = trajectories.mean(axis=0)
-        return {
-            "trajectories": trajectories,
-            "mean_trajectory": mean_traj,
-            "timestamps": y_timestamps,
-            "mean": mean,
-            "std": std,
-            "scaled_rope_base": self.scaled_base,
-            "attention_temperature": self.attn_temp,
-        }
+        if VOL_COL not in frame:
+            frame[VOL_COL] = 0.0
+        if AMT_COL not in frame:
+            frame[AMT_COL] = frame[VOL_COL] * frame[PRICE_COLS].mean(axis=1)
+        data = frame[cols].to_numpy(dtype=np.float32)
+        if not np.isfinite(data).all() or (data[:, :4] <= 0).any() or (data[:, 4:] < 0).any():
+            raise KronosExtendedError("historical prices must be finite/positive; volume and amount nonnegative")
+        if (data[:, 1] < data[:, [0, 2, 3]].max(axis=1)).any() or (data[:, 2] > data[:, [0, 1, 3]].min(axis=1)).any():
+            raise KronosExtendedError("historical OHLC bounds are inconsistent")
+        ist = _dt.timezone(_dt.timedelta(hours=5, minutes=30))
+        stamps = [pd.Timestamp(t).to_pydatetime() for t in frame["timestamp"]]
+        stamps = [t.replace(tzinfo=ist) if t.tzinfo is None else t.astimezone(ist) for t in stamps]
+        if any(b <= a for a, b in zip(stamps, stamps[1:])):
+            raise KronosExtendedError("historical timestamps must be strictly increasing")
+        last = stamps[-1]
+        if market == "crypto":
+            y_timestamps = [last + _dt.timedelta(minutes=freq_minutes * (i + 1)) for i in range(pred_len)]
+        else:
+            y_timestamps = generate_nse_future_timestamps(last, pred_len, freq_minutes)
+        s1_ids, s2_ids, mean, std = rolling_window_encode(self.tokenizer, data)
+        normalized = monte_carlo_trajectories(
+            self.model, self.tokenizer, s1_ids.to(self.device), s2_ids.to(self.device),
+            torch.from_numpy(calc_time_stamps(stamps)).unsqueeze(0).to(self.device),
+            torch.from_numpy(calc_time_stamps(y_timestamps)).unsqueeze(0).to(self.device),
+            pred_len=pred_len, num_samples=num_samples, temperature=temperature,
+            top_p=top_p, max_context=self.max_context)
+        trajectories = normalized * std + mean
+        if not np.isfinite(trajectories).all() or (trajectories[:, :, :4] <= 0).any():
+            raise KronosExtendedError("model generated invalid prices")
+        if (trajectories[:, :, 1] < trajectories[:, :, [0, 2, 3]].max(axis=2)).any() or (trajectories[:, :, 2] > trajectories[:, :, [0, 1, 3]].min(axis=2)).any():
+            raise KronosExtendedError("model generated inconsistent OHLC bounds; no probability should be reported")
+        return {"trajectories": trajectories, "normalized_trajectories": normalized,
+                "mean_trajectory": trajectories.mean(axis=0), "timestamps": y_timestamps,
+                "mean": mean, "std": std, "scaled_rope_base": self.scaled_base,
+                "attention_temperature": self.attn_temp,
+                "experimental_context": self.max_context > TRAIN_CONTEXT,
+                "interpretation": "uncalibrated samples; context beyond 512 is experimental"}
 
     def forecast_with_levels(self, df, last_timestamp, entry_price, tp1_price,
                              tp2_price, sl_price, direction="buy",
                              pred_len=24, num_samples=30, temperature=0.85,
-                             top_p=0.90, freq_minutes=5):
-        """Full forecast plus trading probabilities against specific price levels."""
+                             top_p=0.90, freq_minutes=5, market="equity", entry_mode="limit"):
+        """Forecast planned limit entry first, then targets/stops; filled mode is explicit."""
         result = self.forecast(df, last_timestamp, pred_len=pred_len,
                                 num_samples=num_samples, temperature=temperature,
-                                top_p=top_p, freq_minutes=freq_minutes)
+                                top_p=top_p, freq_minutes=freq_minutes, market=market)
         probs = compute_trading_probabilities(
-            result["trajectories"], result["mean"], result["std"],
-            entry_price, tp1_price, tp2_price, sl_price, direction)
+            result["trajectories"], np.zeros(6), np.ones(6),
+            entry_price, tp1_price, tp2_price, sl_price, direction, entry_mode=entry_mode)
         result["probabilities"] = probs
         return result
 
@@ -593,7 +553,8 @@ def main(argv=None):
         import pandas as pd
         import io as _io
         import urllib.request as _rq
-        sym = to_yf_ticker(args.symbol)
+        from urllib.parse import quote
+        sym = quote(to_yf_ticker(args.symbol), safe="")
         url = ("https://query1.finance.yahoo.com/v8/finance/chart/%s"
                "?interval=5m&range=1mo" % sym)
         req = _rq.Request(url, headers={"User-Agent": "Mozilla/5.0"})
@@ -606,9 +567,14 @@ def main(argv=None):
             "open": q["open"], "high": q["high"], "low": q["low"], "close": q["close"],
             "volume": q.get("volume", [0] * len(ts)),
         })
-        df.index = pd.to_datetime(ts, unit="s")
+        df.index = pd.to_datetime(ts, unit="s", utc=True).tz_convert("Asia/Kolkata")
         df = df.dropna()
-        last_ts = df.index[-1].to_pydatetime()
+        from trader_india_utils import get_closed_candles
+        df["timestamp"] = df.index
+        df = pd.DataFrame(get_closed_candles(df.to_dict("records"), interval="5m"))
+        if df.empty:
+            raise KronosExtendedError("No completed candles available")
+        last_ts = df.iloc[-1]["timestamp"]
     except Exception as exc:
         print("kronos: could not fetch data for %s: %s" % (args.symbol, exc),
               file=sys.stderr)
@@ -620,15 +586,21 @@ def main(argv=None):
         print("kronos: %s" % exc, file=sys.stderr)
         return 2
 
-    forecast = pred.forecast(df, last_ts, pred_len=args.pred_len,
-                              num_samples=args.samples,
-                              temperature=args.temperature, top_p=args.top_p)
+    try:
+        forecast = pred.forecast(df, last_ts, pred_len=args.pred_len,
+                                 num_samples=args.samples,
+                                 temperature=args.temperature, top_p=args.top_p)
+    except (KronosExtendedError, ValueError) as exc:
+        print("kronos: %s" % exc, file=sys.stderr)
+        return 2
     mean_traj = forecast["mean_trajectory"]
     if args.json:
         out = {
             "symbol": args.symbol.upper(),
             "pred_len": args.pred_len,
             "samples": args.samples,
+            "experimental_context": forecast["experimental_context"],
+            "interpretation": forecast["interpretation"],
             "scaled_rope_base": forecast["scaled_rope_base"],
             "attention_temperature": forecast["attention_temperature"],
             "timestamps": [t.isoformat() for t in forecast["timestamps"]],
@@ -636,6 +608,7 @@ def main(argv=None):
         }
         print(json.dumps(out, indent=2))
     else:
+        print(forecast["interpretation"])
         print("%s: %d Monte Carlo trajectories, %d bars ahead, "
               "RoPE base %.0f (NTK-scaled from 10000)" % (
                   args.symbol.upper(), args.samples, args.pred_len,

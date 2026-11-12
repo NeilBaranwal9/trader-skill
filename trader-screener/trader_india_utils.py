@@ -34,10 +34,13 @@ import gzip
 import http.cookiejar
 import io
 import json
+import math
 import os
 import re
 import sys
 import time
+import tempfile
+from decimal import Decimal, ROUND_HALF_UP
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -45,6 +48,27 @@ import urllib.request
 BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
 NA_WORDS = {"", "NA", "N/A", "NA.", "-", "NIL", "NULL", "NP", "NOT APPLICABLE"}
+IST = _dt.timezone(_dt.timedelta(hours=5, minutes=30))
+
+
+def atomic_write_json(path, document):
+    """Replace one JSON document only after a complete, finite serialization.
+
+    This prevents torn files; callers still need one writer for a shared ledger.
+    """
+    payload = json.dumps(document, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+    path = os.path.abspath(os.fspath(path))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".trader-", suffix=".tmp", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
 
 
 def _force_utf8_stdio():
@@ -99,10 +123,10 @@ class NSEClient(object):
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
 
     def _wait(self):
-        gap = time.time() - self._last
+        gap = time.monotonic() - self._last
         if gap < self.pause:
             time.sleep(self.pause - gap)
-        self._last = time.time()
+        self._last = time.monotonic()
 
     def _open(self, url, accept=None):
         headers = dict(self.headers)
@@ -120,6 +144,8 @@ class NSEClient(object):
             raise IndiaHTTPError(exc.code, url)
         except urllib.error.URLError as exc:
             raise IndiaError("could not reach %s: %s" % (url, exc.reason))
+        except (TimeoutError, OSError) as exc:
+            raise IndiaError("could not read %s: %s" % (url, exc)) from exc
 
     def warmup(self):
         """Load the home page so the session holds nsit/nseappid cookies."""
@@ -129,8 +155,8 @@ class NSEClient(object):
         except IndiaHTTPError as exc:
             raise IndiaError("NSE said HTTP %s on the warm-up request to %s. NSE "
                              "actively blocks bots on some networks; wait a minute "
-                             "and retry, or use another price source and write "
-                             "trader/prices.json yourself." % (exc.code, self.BASE))
+                             "and retry, or use an identified alternative quote "
+                             "source with its timestamps." % (exc.code, self.BASE))
 
     def _name_for(self, url):
         tail = urllib.parse.urlparse(url).path.rstrip("/").rsplit("/", 1)[-1] or "index"
@@ -157,15 +183,19 @@ class NSEClient(object):
         race their session expiry."""
         url = path if path.startswith("http") else self.BASE + path
         if self.offline:
-            return json.loads(self._offline_read(url, name).decode("utf-8-sig"))
+            try:
+                return json.loads(self._offline_read(url, name).decode("utf-8-sig"))
+            except (ValueError, UnicodeError) as exc:
+                raise IndiaError("offline response is not valid JSON for %s" % url) from exc
+        is_nse = urllib.parse.urlparse(url).hostname == "www.nseindia.com"
         for attempt in range(retries + 1):
-            if not self._warmed:
+            if is_nse and not self._warmed:
                 self.warmup()
             try:
                 data = self._open(url, accept="application/json, text/plain, */*")
                 return json.loads(data.decode("utf-8"))
             except IndiaHTTPError as exc:
-                if exc.code in (401, 403) and attempt < retries:
+                if is_nse and exc.code in (401, 403) and attempt < retries:
                     self._warmed = False
                     continue
                 raise IndiaError("NSE said HTTP %s for %s. NSE blocks scripts without "
@@ -196,6 +226,14 @@ def to_yf_ticker(symbol, exchange="NSE"):
     s = nse_symbol(symbol)
     if not s:
         raise IndiaError("empty symbol")
+    indices = {"NIFTY": "^NSEI", "NIFTY50": "^NSEI", "NIFTY 50": "^NSEI",
+               "BANKNIFTY": "^NSEBANK", "NIFTY BANK": "^NSEBANK", "SENSEX": "^BSESN"}
+    if s in indices:
+        return indices[s]
+    if s.startswith("^"):
+        return s
+    if str(exchange).strip().upper() not in ("NSE", "NS", "BSE", "BO"):
+        raise IndiaError("unsupported exchange: %s" % exchange)
     suffix = ".BO" if str(exchange).strip().upper() in ("BSE", "BO") else ".NS"
     return s + suffix
 
@@ -210,26 +248,33 @@ def clean_number(value):
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        return float(value)
+        try:
+            result = float(value)
+            return result if math.isfinite(result) else None
+        except OverflowError:
+            return None
     s = str(value).strip().upper().replace(" ", "")
     if s in NA_WORDS:
         return None
     s = s.replace(",", "").replace("\u20b9", "").replace("RS.", "").replace("RE.", "")
     s = s.replace("%", "").replace("CR.", "").replace("CRORE", "")
     try:
-        return float(s)
+        result = float(s)
+        return result if math.isfinite(result) else None
     except ValueError:
         return None
 
 
 def indian_commas(x, paise=False):
     """12345678 -> '1,23,45,678' (Indian digit grouping)."""
-    x = float(x)
-    sign = "-" if x < -0.004 else ""
-    whole = int(round(abs(x)))
-    cents = ""
-    if paise and abs(x - whole) >= 0.005:
-        cents = ".%02d" % int(round(abs(x - whole) * 100))
+    value = clean_number(x)
+    if value is None:
+        raise IndiaError("money must be a finite number")
+    rounded = Decimal(str(abs(value))).quantize(Decimal("0.01" if paise else "1"), rounding=ROUND_HALF_UP)
+    whole = int(rounded)
+    sign = "-" if value < 0 and rounded else ""
+    fraction = int((rounded - whole) * 100)
+    cents = ".%02d" % fraction if paise and fraction else ""
     s = str(whole)
     if len(s) <= 3:
         return sign + s + cents
@@ -325,39 +370,51 @@ _usdt_inr_cache = {"rate": None, "ts": 0.0}
 
 
 def get_usdt_inr_rate(timeout=15):
-    """Live USDT to INR conversion rate, cached for 5 minutes."""
+    """USD/INR proxy for USDT conversion, cached for five minutes.
+
+    USDT is assumed to track USD; this is not an executable USDT/INR quote.
+    Missing/stale FX raises IndiaError instead of inventing an exchange rate.
+    """
     if _usdt_inr_cache["rate"] and (time.time() - _usdt_inr_cache["ts"]) < 300:
         return _usdt_inr_cache["rate"]
     try:
-        url = "https://api.binance.com/api/v3/ticker/price?symbol=USDINR"
+        url = "https://query1.finance.yahoo.com/v8/finance/chart/USDINR=X?interval=1d&range=5d"
         req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA})
-        raw = urllib.request.urlopen(req, timeout=timeout).read().decode()
-        rate = float(json.loads(raw)["price"])
-    except Exception:
-        try:
-            url2 = ("https://query1.finance.yahoo.com/v8/finance/chart/USDINR=X"
-                    "?interval=1m&range=1d")
-            req2 = urllib.request.Request(url2, headers={"User-Agent": BROWSER_UA})
-            raw2 = urllib.request.urlopen(req2, timeout=timeout).read().decode()
-            d = json.loads(raw2)
-            rate = float(d["chart"]["result"][0]["meta"]["regularMarketPrice"])
-        except Exception:
-            rate = _usdt_inr_cache["rate"] or 84.0
+        with urllib.request.urlopen(req, timeout=timeout) as response:
+            meta = json.load(response)["chart"]["result"][0]["meta"]
+        rate = clean_number(meta.get("regularMarketPrice"))
+        quoted_at = clean_number(meta.get("regularMarketTime"))
+        if rate is None or rate <= 0 or quoted_at is None or not -300 <= time.time() - quoted_at <= 4 * 86400:
+            raise IndiaError("USD/INR proxy is invalid or more than four days old")
+    except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
+        raise IndiaError("USD/INR proxy unavailable: %s" % exc) from exc
     _usdt_inr_cache["rate"] = rate
     _usdt_inr_cache["ts"] = time.time()
+    _usdt_inr_cache["quote_time"] = quoted_at
+    _usdt_inr_cache["source"] = "Yahoo USDINR=X; assumes USDT=USD"
     return rate
 
 
 def _binance_to_candles(klines, usdt_inr):
+    if clean_number(usdt_inr) is None or usdt_inr <= 0:
+        raise IndiaError("invalid FX rate")
     out = []
     for k in klines:
+        values = [clean_number(v) for v in k[1:6]]
+        if len(values) != 5 or any(v is None for v in values):
+            continue
+        o, h, l, c, volume = values
+        if min(o, h, l, c) <= 0 or l > min(o, c) or h < max(o, c) or volume < 0:
+            continue
         out.append({
-            "timestamp": _dt.datetime.fromtimestamp(k[0] / 1000),
-            "open": float(k[1]) * usdt_inr,
-            "high": float(k[2]) * usdt_inr,
-            "low": float(k[3]) * usdt_inr,
-            "close": float(k[4]) * usdt_inr,
-            "volume": float(k[5]),
+            "timestamp": _dt.datetime.fromtimestamp(k[0] / 1000, IST),
+            "close_time": _dt.datetime.fromtimestamp((k[6] + 1) / 1000, IST),
+            "is_closed": (k[6] + 1) / 1000 <= time.time(),
+            "open": o * usdt_inr, "high": h * usdt_inr,
+            "low": l * usdt_inr, "close": c * usdt_inr, "volume": volume,
+            "source": "binance", "currency": "INR",
+            "fx_rate": usdt_inr, "fx_source": "Yahoo USDINR=X; assumes USDT=USD",
+            "fx_quote_time": _usdt_inr_cache.get("quote_time"),
         })
     return out
 
@@ -371,16 +428,24 @@ def _yahoo_crypto_candles(symbol, interval, limit):
     raw = urllib.request.urlopen(req, timeout=30).read().decode()
     data = json.loads(raw)
     r = data["chart"]["result"][0]
+    if r.get("meta", {}).get("currency") != "INR":
+        raise IndiaError("Yahoo crypto response has no verified INR currency")
     ts, q = r["timestamp"], r["indicators"]["quote"][0]
     out = []
     for i in range(len(ts)):
-        if q["open"][i] is None:
+        values = [clean_number(q.get(key, [None] * len(ts))[i]) for key in ("open", "high", "low", "close")]
+        if any(v is None or v <= 0 for v in values):
             continue
+        o, h, l, c = values
+        if l > min(o, c) or h < max(o, c):
+            continue
+        close_time = _dt.datetime.fromtimestamp(ts[i] + interval_seconds(interval), IST)
         out.append({
-            "timestamp": _dt.datetime.fromtimestamp(ts[i]),
-            "open": float(q["open"][i]), "high": float(q["high"][i]),
-            "low": float(q["low"][i]), "close": float(q["close"][i]),
-            "volume": float(q.get("volume", [0] * len(ts))[i] or 0),
+            "timestamp": _dt.datetime.fromtimestamp(ts[i], IST),
+            "close_time": close_time, "is_closed": close_time.timestamp() <= time.time(),
+            "open": o, "high": h, "low": l, "close": c,
+            "volume": max(0.0, clean_number(q.get("volume", [0] * len(ts))[i]) or 0),
+            "source": "yahoo", "currency": r.get("meta", {}).get("currency", "INR"),
         })
     return out[-limit:] if limit and len(out) > limit else out
 
@@ -389,40 +454,98 @@ def fetch_crypto_ohlcv(symbol, interval="5m", limit=500):
     """Fetch OHLCV candles for a crypto pair in INR.
     Primary: Binance klines * USDT-INR rate. Fallback: Yahoo Finance *-INR.
     The last candle may be unclosed (live)."""
-    binance_pair = BINANCE_PAIR_MAP.get(symbol.upper())
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10000:
+        raise IndiaError("limit must be an integer between 1 and 10000")
+    interval_seconds(interval)
+    symbol = symbol.strip().upper()
+    if not re.fullmatch(r"[A-Z0-9]+-INR", symbol):
+        raise IndiaError("crypto symbol must be an INR pair such as BTC-INR")
+    binance_pair = BINANCE_PAIR_MAP.get(symbol)
+    failure = None
     if binance_pair:
         try:
             usdt_inr = get_usdt_inr_rate()
-            url = ("https://api.binance.com/api/v3/klines?symbol=%s"
-                   "&interval=%s&limit=%d" % (binance_pair, interval, limit))
-            req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA})
-            raw = urllib.request.urlopen(req, timeout=20).read().decode()
-            klines = json.loads(raw)
+            klines, end_time = [], None
+            while len(klines) < limit:
+                size = min(1000, limit - len(klines))
+                params = {"symbol": binance_pair, "interval": interval, "limit": size}
+                if end_time is not None:
+                    params["endTime"] = end_time
+                url = "https://api.binance.com/api/v3/klines?" + urllib.parse.urlencode(params)
+                req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA})
+                with urllib.request.urlopen(req, timeout=20) as response:
+                    batch = json.load(response)
+                if not isinstance(batch, list):
+                    raise IndiaError("Binance did not return candle data")
+                if not batch:
+                    break
+                if klines and batch[-1][0] >= klines[0][0]:
+                    raise IndiaError("Binance candle pagination did not move backward")
+                klines = batch + klines
+                end_time = batch[0][0] - 1
+                if len(batch) < size:
+                    break
+                if len(klines) < limit:
+                    time.sleep(0.2)
             candles = _binance_to_candles(klines, usdt_inr)
-            if len(candles) >= 10:
+            if candles:
                 return candles
-        except Exception:
-            pass
-    return _yahoo_crypto_candles(symbol, interval, limit)
+        except (IndiaError, OSError, ValueError, KeyError, TypeError, IndexError) as exc:
+            failure = str(exc)
+    candles = _yahoo_crypto_candles(symbol, interval, limit)
+    if failure:
+        for candle in candles:
+            candle["source_warning"] = "Binance unavailable; Yahoo fallback: " + failure
+    return candles
 
 
-def get_closed_candles(candles):
-    """Strip the last (unclosed, still-forming) candle. Returns the closed
-    subset for structural SMC/Kronos analysis. The caller keeps
-    candles[-1]['close'] separately for hard SL/TP execution."""
+def interval_seconds(interval):
+    """Fixed candle duration; calendar months require explicit close times."""
+    match = re.fullmatch(r"([1-9]\d*)(s|m|h|d|w)", str(interval))
+    if not match:
+        raise IndiaError("unsupported fixed candle interval: %s" % interval)
+    return int(match[1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}[match[2]]
+
+
+def get_closed_candles(candles, interval=None, now=None):
+    """Return completed bars, honoring explicit flags or close timestamps.
+
+    Legacy naive timestamps mean IST. Without metadata, infer the shortest
+    positive spacing (so an overnight/weekend gap cannot become a duration).
+    A singleton with no duration or completion evidence is omitted.
+    """
     if not candles:
         return []
-    now_ms = time.time()
-    last = candles[-1]
-    if last["timestamp"].timestamp() > now_ms - 5:
-        return candles[:-1]
-    return candles
+    def epoch(value):
+        if isinstance(value, str):
+            value = _dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return (value if value.tzinfo else value.replace(tzinfo=IST)).timestamp()
+    current = time.time() if now is None else (epoch(now) if isinstance(now, (_dt.datetime, str)) else float(now))
+    duration = interval_seconds(interval) if interval else None
+    if duration is None and len(candles) > 1:
+        gaps = [epoch(b["timestamp"]) - epoch(a["timestamp"]) for a, b in zip(candles, candles[1:])]
+        duration = min((gap for gap in gaps if gap > 0), default=None)
+    result = []
+    for candle in candles:
+        explicit = candle.get("is_closed")
+        if explicit is True:
+            result.append(candle)
+        elif explicit is False:
+            continue
+        elif candle.get("close_time") is not None:
+            if epoch(candle["close_time"]) <= current:
+                result.append(candle)
+        elif duration is not None and epoch(candle["timestamp"]) + duration <= current:
+            result.append(candle)
+    return result
 
 
 def get_active_crypto_killzone(now=None):
     """The active crypto killzone in IST, or None."""
     if now is None:
-        now = _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=5, minutes=30)))
+        now = _dt.datetime.now(IST)
+    elif now.tzinfo is not None:
+        now = now.astimezone(IST)
     h, m = now.hour, now.minute
     now_min = h * 60 + m
     for kz in CRYPTO_KILLZONES_IST:

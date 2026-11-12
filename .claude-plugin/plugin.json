@@ -1,14 +1,11 @@
 {
   "name": "trader-skill",
-  "description": "15 Claude skills for the Indian equity market that copy the investors you trust, watch SEBI disclosures and the news, size every trade to your budget in whole shares, and never place an order without your yes.",
-  "version": "2.0.0",
+  "description": "15 skills for Indian market research, portfolio calculations, experimental SMC/Kronos analysis, and explicitly approved broker tickets.",
+  "version": "2.1.0",
   "author": {
-    "name": "Jake Schincariol",
-    "url": "https://opusjake.ai"
+    "name": "Neil Baranwal"
   },
-  "homepage": "https://github.com/Jakeschincariol/trader-skill",
-  "repository": "https://github.com/Jakeschincariol/trader-skill",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "keywords": [
     "claude-code",
     "claude-skills",

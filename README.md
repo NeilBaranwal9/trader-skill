@@ -1,191 +1,160 @@
-# Trader Skill Pack for OpenCode
+# Trader Skill Pack
 
-15 OpenCode skills for the Indian equity market (NSE/BSE) that copy the
-investors you trust, watch SEBI disclosures and the news, size every trade
-to your budget in whole shares, and never place an order without your yes.
+15 skills for Indian market research, portfolio calculations, delayed alerts,
+and broker-ticket preparation, with experimental SMC and Kronos analysis.
+Equity proposals use whole shares. Live orders require a current risk check
+and explicit approval of the specific ticket. Paper mode stays local.
 
-Includes the complete 11-Chapter SMC/ICT Trading Playbook as deterministic
-code, a reverse-engineered Kronos-2K transformer forecaster extended to
-2048+ candle context, a live self-testing engine, and a unified decision
-brain that assembles everything into one recommendation.
+This repository is private; see [LICENSE](LICENSE). The vendored Kronos
+project retains its own [license](trader-kronos/vendor/kronos/LICENSE).
 
-**This is a private repository. Do not share, fork, or redistribute without
-the owner's written permission. See LICENSE.**
+## The skills
 
-## The 15 Skills
-
-| Command | What it does |
+| Command | Purpose |
 | --- | --- |
-| `/trader-brain` | Unified decision brain: assembles all skills into one recommendation with exact INR prices |
-| `/trader-smc` | 11-Chapter SMC/ICT Playbook engine: BOS, CHoCH, IDM, FVG, order blocks, liquidity, ITH/ITL, dealing ranges, killzones, entry models M1-M5 |
-| `/trader-kronos` | Kronos-base transformer (102.3M params) reverse-engineered to 2048+ context with Monte Carlo trajectory forecasting |
-| `/trader-orchestrator` | Live self-testing engine: runs the playbook on real NSE data, logs shadow trades, auto-calibrates |
-| `/trader-copycat` | NSE bulk/block deal superstar tracker: copy Damani, Jhunjhunwala, Kacholia, MFs and more |
-| `/trader-pelosi` | SEBI PIT Reg 7(2) insider/promoter trade tracker |
-| `/trader-analyst` | NSE quarterly results + Screener.in fundamentals in INR |
-| `/trader-news` | SEBI Reg 30 announcements + Google News India + ET Markets + Moneycontrol |
-| `/trader-budget` | Whole-share INR position sizing (NSE/BSE sell no fractional shares) |
-| `/trader-tax` | FIFO demat lots, Section 111A STCG 20%, Section 112A LTCG 12.5%, tax-loss harvesting net of STT/GST |
-| `/trader-alerts` | IST market clock (09:15-15:30), 2026 NSE holidays, price alerts, circuit limits |
-| `/trader-risk` | Risk gate: whole shares, CNC delivery, circuit limits, buffer, daily limits |
-| `/trader-broker` | Zerodha Kite / DhanHQ / Angel One order tickets with two-gate confirmation |
-| `/trader-screener` | Screen companies against your own rules on NSE metrics |
-| `/trader-rebalance` | Bring the portfolio back to target weights in whole shares |
+| `/trader-brain` | Assemble available structure and forecast analysis; disclose unavailable sources |
+| `/trader-smc` | Compute selected, deterministic SMC playbook heuristics on completed candles |
+| `/trader-kronos` | Sample Kronos forecasts; 512-bar context by default, larger context experimental |
+| `/trader-orchestrator` | Track hypothetical limit setups and score completed candles in a paper ledger |
+| `/trader-copycat` | Summarize disclosed NSE bulk/block transactions by investor |
+| `/trader-pelosi` | Read SEBI PIT and SAST disclosures with their reported dates |
+| `/trader-analyst` | Parse quarterly NSE/Screener financial metrics and comparable periods |
+| `/trader-news` | Read announcements and public feeds; retain timestamp precision and deduplicate |
+| `/trader-budget` | Allocate a budget subject to cash, concentration, and order-size constraints |
+| `/trader-tax` | Estimate FIFO equity outcomes, transaction costs, and conditional harvest benefits |
+| `/trader-alerts` | Fetch delayed quotes, check the NSE clock, and evaluate stored alerts |
+| `/trader-risk` | Validate exact proposals, current inputs, capital, and execution constraints |
+| `/trader-broker` | Prepare Zerodha, DhanHQ, or Angel One tickets; record decisions and unique fills |
+| `/trader-screener` | Apply explicit rules to available metrics and report missing values |
+| `/trader-rebalance` | Propose whole-share adjustments toward portfolio target weights |
 
 ## Installation
 
-### Prerequisites
+Use Python 3.10 or newer. Run commands from the portfolio's working directory:
+relative `trader/` paths belong to that directory, not to the installed skills.
+Each SKILL.md explains its CLI. On Windows use `python`; use `python3` if that
+is your configured interpreter on another platform. Quote paths with spaces.
 
-- Python 3.10 or newer
-- OpenCode (or any agent that reads `~/.claude/skills/` or `~/.agents/skills/`)
-- Internet access (NSE India and Yahoo Finance are read live)
+### Dependencies
 
-### Step 1: Clone and Copy
+The data, alert, budget, risk, broker, tax, and rebalance scripts use the
+standard library. SMC and advanced numerical checks need:
 
-```bash
-git clone <this-repo-url> trader-skill
-cp -r trader-skill/trader-* ~/.claude/skills/
+```text
+python -m pip install -r requirements.txt
 ```
 
-On Windows (PowerShell):
+For optional Kronos inference:
 
-```powershell
-git clone <this-repo-url> trader-skill
-Copy-Item -Recurse trader-skill\trader-* $env:USERPROFILE\.claude\skills\
+```text
+python -m pip install -r requirements-kronos.txt
 ```
 
-### Step 2: Install Python Dependencies
+Choose a Torch build suitable for the machine. No GPU is required, but CPU
+sampling can be slow. Model inference loads existing snapshots of
+`NeoQuasar/Kronos-base` and `NeoQuasar/Kronos-Tokenizer-base` from
+`~/.cache/kronos`. It does not silently download missing weights. If you want
+the model, download both repositories to that cache with Hugging Face's
+`snapshot_download(..., cache_dir=...)`, ideally selecting recorded revision
+IDs. These are substantial downloads. Run the brain with `--no-kronos` when
+the weights are not wanted. A missing model is reported as unavailable,
+never replaced with a made-up forecast.
 
-The core skills (copycat, pelosi, news, budget, tax, risk, broker, alerts,
-screener, rebalance) are pure standard library. The advanced skills need:
+### Skill discovery
 
-```bash
-pip install numpy einops torch
+Copy the `trader-*` skill folders into the skill directory supported by your
+agent. This repository's advanced skills import sibling skill folders, so
+install the whole pack together when using the brain, Kronos, or orchestrator.
+Core command folders carry their own shared helper and can be used separately.
+Reload your agent's skills after installation according to that host's setup.
+
+The source checkout is also directly usable:
+
+```text
+python trader-alerts/alerts.py clock
+python trader-alerts/alerts.py quote RELIANCE TCS --write
+python trader-brain/brain_cli.py inspect RELIANCE --budget 500000 --no-kronos
+python trader-risk/check.py --help
+python trader-broker/ticket.py --help
 ```
 
-| Package | Needed by | Size |
-| --- | --- | --- |
-| numpy | trader-smc, trader-kronos, trader-orchestrator, trader-brain | ~20 MB |
-| torch (CPU) | trader-kronos (Kronos model inference) | ~200 MB |
-| einops | trader-kronos (vendored Kronos dependency) | ~1 MB |
-| pandas | trader-kronos, trader-orchestrator (DataFrame interface) | ~50 MB |
+Run command help before constructing a workflow with custom file paths.
+An alert rule is not an ongoing service; recurring alerts need the host's
+scheduler or an explicitly configured runner.
 
-### Step 3: Download Kronos Model Weights (Optional)
+## State and order handling
 
-The Kronos forecaster needs pretrained weights from HuggingFace. This is
-optional: without it, the SMC engine, self-tester and brain all work, but
-Kronos Monte Carlo forecasts are skipped.
+- Portfolio proposals and configuration live under `trader/` in the chosen
+  working directory. Keep different portfolios in different working directories.
+- The self-tester uses `trader/state/`, overridable with `TRADER_STATE_DIR`.
+  Old example state bundled inside the skill folder is historical, unverified
+  data; it is not silently imported as a validated track record.
+- JSON replacement is atomic where state is updated. Atomic replacement does
+  not make arbitrary concurrent portfolio writers safe. Run one writer per
+  portfolio. The self-tester additionally guards its ledger with a writer lock.
+- `paper: true` records simulations only. Live mode also requires current
+  timestamped inputs and a matching risk snapshot, resolved broker instrument
+  identifiers where required, and explicit user approval.
+- An order ID means an order was submitted, not filled. Record actual executions
+  with a unique `--fill-id`; use the broker order ID to reconcile partial fills.
+  Repeated fills are rejected instead of double-counting shares and cash.
+- The CLI prepares payloads and records outcomes. Only an explicitly authorized
+  broker connector can submit a live order. A stop alert or analytical stop
+  level does not itself create a protective order at the broker.
 
-```bash
-python -c "
-from huggingface_hub import snapshot_download
-import os
-cache = os.path.expanduser('~/.cache/kronos')
-snapshot_download('NeoQuasar/Kronos-base', cache_dir=cache)
-snapshot_download('NeoQuasar/Kronos-Tokenizer-base', cache_dir=cache)
-print('Downloaded to', cache)
-"
-```
+## What the analysis can establish
 
-This downloads approximately 400 MB.
+SMC labels are heuristics inspired by the supplied playbook. Course statements
+about institutional intent or success rates are not empirical evidence.
+Kronos sample frequencies are uncalibrated model outputs. Extending the context
+with RoPE scaling does not establish better prediction accuracy. Use held-out,
+chronological market evaluation before relying on any strategy result.
 
-### Step 4: Restart OpenCode
+The brain reports unavailable institutional sources explicitly; the presence
+of another skill on disk is not evidence that its live data was consulted.
+Shadow limit setups remain pending until a later eligible candle reaches the
+entry. Intrabar paths are unknown: stop/target collisions are scored
+conservatively, and real liquidity, slippage, queue position, and execution
+costs can produce different results.
 
-OpenCode scans `~/.claude/skills/` on startup. Restart it so the 15 new
-skills appear in your skill list.
+Crypto OHLCV may be converted from Binance USDT using a labeled Yahoo USD/INR
+proxy that assumes USDT tracks USD. This is an approximation for research,
+not an executable USDT/INR quote. Missing or stale FX is not replaced by a
+fixed exchange rate. The Indian equity broker path does not execute crypto.
 
-### Step 5: Verify
+## TradingView overlay
 
-Ask OpenCode:
+`trader-smc/SMC_Kronos_Master.pine` is a research overlay for confirmed swing
+breaks, sweeps, FVGs, previous-day levels, directional OTE, and IST time windows.
+Paste it into the TradingView Pine Editor and compile it there. The overlay
+contains no Kronos model and does not reproduce all Python entry models.
+Its pivots are delayed by the configured confirmation bars. The software audit
+reviewed its source, but did not compile or run it in TradingView.
 
-```
-Analyze RELIANCE
-```
+## Verification and maintenance
 
-You should get a full intelligence packet with trend, structure, 3 B's,
-dealing range, entry models and a recommendation.
+All repository checks use offline fixtures, synthetic paths, or mocked
+responses; they do not place orders or require downloading model weights.
 
-## TradingView Setup (Optional)
-
-The `trader-smc/SMC_Kronos_Master.pine` script draws the full SMC overlay
-on your TradingView chart:
-
-1. Open **TradingView Desktop**
-2. Click **Pine Editor** (bottom panel)
-3. Open `trader-smc/SMC_Kronos_Master.pine` from this repo
-4. Copy the contents into the Pine Editor
-5. Click **Save**, then **Add to Chart**
-
-You'll see BOS/CHoCH/IDM labels, FVG boxes, order blocks with 50% mean
-threshold lines, PDH/PDL, equal highs/lows, the dealing range with
-premium/discount/OTE, IST killzone shading, and a live dashboard.
-
-## Usage Examples
-
-```
-"Analyze RELIANCE with a budget of 500000"
-"What's the SMC structure on BANKNIFTY 5m?"
-"What does Kronos predict for TCS?"
-"Copy Damani's top 5 bulk deals"
-"Any insider trades in RELIANCE?"
-"How did the self-tester perform?"
-"What are my tax lots?"
-"Is the market open?"
-```
-
-## Architecture
-
-Each skill folder is self-contained (carries its own copy of
-`trader_india_utils.py`) so you can copy any single folder and it works.
-
-```
-trader-brain/       SKILL.md, brain_cli.py, trader_india_utils.py
-trader-smc/         SKILL.md, smc_engine.py, trader_india_utils.py,
-                    playbook_rules_spec.json (167 rules),
-                    PLAYBOOK_REFERENCE.md, PLAYBOOK_VERIFICATION.md,
-                    SMC_Kronos_Master.pine (TradingView)
-trader-kronos/      SKILL.md, kronos_extended.py, trader_india_utils.py,
-                    vendor/kronos/ (cloned from shiyu-coder/Kronos)
-trader-orchestrator/ SKILL.md, live_self_tester.py, trader_india_utils.py,
-                    state/ (self_test_ledger.json, calibration_weights.json)
-trader-copycat/     SKILL.md, edgar13f.py, filers.json, symbols.json, ...
-trader-pelosi/      SKILL.md, ptr.py
-trader-analyst/     SKILL.md, facts.py
-trader-news/        SKILL.md, news.py
-trader-budget/      SKILL.md, size.py, config.example.json
-trader-tax/         SKILL.md, lots.py
-trader-alerts/      SKILL.md, alerts.py
-trader-risk/        SKILL.md, check.py
-trader-broker/      SKILL.md, ticket.py
-trader-screener/    SKILL.md, screen.py
-trader-rebalance/   SKILL.md, rebalance.py
-tests/              237 unit tests + offline fixtures
-```
-
-## Testing
-
-```bash
-cd trader-skill
+```text
 python -m unittest discover -s tests -v
+python scripts/sync_shared_utils.py --check
 ```
 
-All 237 tests run offline on bundled fixtures. Expected output: `OK`.
+`trader-alerts/trader_india_utils.py` is the maintained source for the helper
+copies. After changing it, run `python scripts/sync_shared_utils.py`, then the
+checks. This preserves standalone core folders without silently diverging
+network, currency, or candle handling.
+
+See [AUDIT.md](AUDIT.md) for the 2026-11-12 findings, research sources,
+validation results, and remaining limitations. Root `run_*` scripts are local
+paper experiments, separate from the supported skill entry points. Existing
+journals are not recalculated by the code audit.
 
 ## Safety
 
-- **Not financial advice.** Everything here reads public data and does
-  arithmetic.
-- **No order is placed without your yes.** The two-gate confirmation
-  (your explicit yes in chat, then the broker MCP's own Allow/Deny card)
-  applies to every single order.
-- **Paper by default.** `"paper": true` in the config.
-- **No options, leverage, derivatives or short selling** unless you
-  explicitly enable them.
-
-## License
-
-Proprietary. All rights reserved. See LICENSE. Do not use, copy, modify
-or distribute any part of this Software without the prior express written
-permission of the copyright holder.
-
-Contact: neilbaranwal1104@gmail.com
+This is education and analysis tooling, not financial advice. No software
+check proves a profitable strategy. Delayed public quotes, stale data,
+incomplete filings, changing market rules, and model errors can affect
+results. Tax outputs are estimates with explicit assumptions, not tax returns.
+Confirm broker state and applicable rules before real execution.

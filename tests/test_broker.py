@@ -65,7 +65,7 @@ class TicketShape(unittest.TestCase):
         p = ticket.tool_input(dict(RELIANCE), "dhan")
         self.assertEqual(p["exchangeSegment"], "NSE_EQ")
         self.assertEqual(p["transactionType"], "BUY")
-        self.assertEqual(p["tradingSymbol"], "RELIANCE")
+        self.assertNotIn("tradingSymbol", p)
         self.assertEqual(p["productType"], "CNC")
         self.assertEqual(p["quantity"], 50)
         self.assertIn("securityId", p)
@@ -74,7 +74,7 @@ class TicketShape(unittest.TestCase):
         p = ticket.tool_input(dict(RELIANCE), "angelone")
         self.assertEqual(p["tradingsymbol"], "RELIANCE-EQ")
         self.assertEqual(p["transactiontype"], "BUY")
-        self.assertEqual(p["producttype"], "CNC")
+        self.assertEqual(p["producttype"], "DELIVERY")
         self.assertEqual(p["duration"], "DAY")
         self.assertEqual(p["quantity"], 50)
         self.assertIn("symboltoken", p)
@@ -141,13 +141,13 @@ class Flow(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("not ready", err)
 
-    def test_the_full_two_yes_flow(self):
+    def test_paper_flow_records_only_local_simulation(self):
         self.assertEqual(self.run_risk(), 0)
         code, text, _ = run(self.args("show", "--index", "1"))
         self.assertEqual(code, 0)
         self.assertIn("READY: trader-risk PASS", text)
         self.assertIn('"transaction_type": "BUY"', text)
-        self.assertIn("Allow once", text)
+        self.assertIn("no broker tool may be called", text)
         self.assertIn("PAPER account", text)
 
         code, text, _ = run(self.args("approve", "--index", "1", "--reply", "sure"))
@@ -157,21 +157,21 @@ class Flow(unittest.TestCase):
 
         code, text, _ = run(self.args("approve", "--index", "1", "--reply", "yes"))
         self.assertEqual(code, 0)
-        self.assertIn("place_order (kite-mcp-server)", text)
+        self.assertIn("No broker tool may be called", text)
+        self.assertNotIn("place_order", text)
         code, _, err = run(self.args("approve", "--index", "1", "--reply", "yes"))
         self.assertEqual(code, 1)
         self.assertIn("APPROVED", err)
 
-        code, text, _ = run(self.args("result", "--index", "1", "--status", "placed",
-                                      "--broker-id", "2310abc",
+        code, text, _ = run(self.args("result", "--index", "1", "--status", "simulated",
                                       "--filled-qty", "50", "--filled-price", "2500",
                                       "--portfolio", self.pf))
         self.assertEqual(code, 0)
         with open(self.state, encoding="utf-8") as fh:
             st = json.load(fh)
-        self.assertEqual([r["status"] for r in st["orders"]], ["approved", "placed"])
+        self.assertEqual([r["status"] for r in st["orders"]], ["approved", "simulated"])
         self.assertEqual(st["orders"][0]["reply"], "yes")
-        self.assertEqual(st["orders"][1]["broker_order_id"], "2310abc")
+        self.assertTrue(st["orders"][1]["fill_complete"])
         with open(self.pf, encoding="utf-8") as fh:
             doc = json.load(fh)
         self.assertEqual(doc["cash"], 375000.0)
@@ -180,13 +180,9 @@ class Flow(unittest.TestCase):
         self.assertEqual(doc["positions"][0]["lots"][0]["shares"], 50)
 
         code, text, _ = run(self.args("show", "--index", "1"))
-        self.assertIn("DONE: placed", text)
+        self.assertIn("DONE: simulated", text)
         code, text, _ = run(["log", "--state", self.state, "--today", TODAY])
-        self.assertIn("1 placed today", text)
-
-        res = check.check([RELIANCE], {"budget": 500000, "max_position_pct": 100},
-                          state=st, today=TODAY)
-        self.assertIn("already placed today", res["results"][0]["reasons"][-1])
+        self.assertIn("0 placed today", text)
 
     def test_an_edited_order_is_not_ready(self):
         self.run_risk()
@@ -234,10 +230,11 @@ class Flow(unittest.TestCase):
             c["broker"] = broker
             with open(self.cfg, "w", encoding="utf-8") as fh:
                 json.dump(c, fh)
+            self.run_risk()
             code, text, _ = run(self.args("show", "--index", "1"))
             self.assertEqual(code, 0, broker)
             self.assertIn(broker, text.lower())
-            self.assertIn("INSTRUMENT_MASTER", text.upper())
+            self.assertIn("null", text.lower())
 
     def test_fill_sell_relieves_the_oldest_lot(self):
         pf = {"cash": 0, "positions": [{"ticker": "TCS", "shares": 3, "lots": [
@@ -247,7 +244,7 @@ class Flow(unittest.TestCase):
             json.dump(pf, fh)
         code, text, _ = run(["fill", "--symbol", "TCS", "--side", "sell", "--qty", "2",
                              "--price", "4100", "--date", TODAY, "--portfolio", self.pf,
-                             "--config", self.cfg])
+                             "--config", self.cfg, "--fill-id", "sell-1"])
         self.assertEqual(code, 0)
         with open(self.pf, encoding="utf-8") as fh:
             doc = json.load(fh)
@@ -257,11 +254,11 @@ class Flow(unittest.TestCase):
         self.assertEqual(lots[0]["shares"], 1)
         code, _, err = run(["fill", "--symbol", "TCS", "--side", "sell", "--qty", "5",
                             "--price", "4100", "--portfolio", self.pf,
-                            "--config", self.cfg])
+                            "--config", self.cfg, "--fill-id", "sell-2"])
         self.assertEqual(code, 1)
         code, _, err = run(["fill", "--symbol", "TCS", "--side", "sell", "--qty", "1.5",
                             "--price", "4100", "--portfolio", self.pf,
-                            "--config", self.cfg])
+                            "--config", self.cfg, "--fill-id", "sell-3"])
         self.assertEqual(code, 1)
         self.assertIn("whole number", err)
 

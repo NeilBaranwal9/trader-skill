@@ -1,0 +1,4 @@
+# Core market-data and portfolio commands use the Python standard library.
+# Install these for SMC, the brain, and offline numerical regression checks.
+numpy>=1.26,<3
+pandas>=2.2,<3

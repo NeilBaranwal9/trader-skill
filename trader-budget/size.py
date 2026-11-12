@@ -45,7 +45,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from trader_india_utils import indian_commas
+from trader_india_utils import indian_commas, nse_symbol, atomic_write_json
 
 DEFAULTS = {
     "budget": None,
@@ -68,6 +68,16 @@ EPS = 1e-9
 
 class SizeError(Exception):
     pass
+
+
+def _number(value, name):
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise SizeError("%s must be a finite number" % name)
+    if isinstance(value, bool) or not math.isfinite(number):
+        raise SizeError("%s must be a finite number" % name)
+    return number
 
 
 # ---------------------------------------------------------------- inputs
@@ -112,11 +122,11 @@ def parse_weights(data):
         raise SizeError("weights must be a list or an object")
     out = []
     for r in rows:
-        try:
-            w = float(r["weight"])
-        except (TypeError, ValueError):
-            raise SizeError("weight for %s is not a number: %r" % (r["ticker"], r["weight"]))
-        out.append({"ticker": str(r["ticker"]).strip().upper(), "name": r["name"] or "",
+        w = _number(r["weight"], "weight for %s" % r["ticker"])
+        ticker = nse_symbol(r["ticker"])
+        if not ticker:
+            raise SizeError("each weight needs a nonempty ticker")
+        out.append({"ticker": ticker, "name": r["name"] or "",
                     "weight": w})
     return out
 
@@ -153,7 +163,9 @@ def load_prices(path):
 
 def normalise(rows, blocked=(), top=None):
     """Drop blocked and non-positive weights, keep the top N, renormalise to 100."""
-    blocked = {str(b).upper() for b in (blocked or [])}
+    blocked = {nse_symbol(b) for b in (blocked or [])}
+    if top is not None and (isinstance(top, bool) or not isinstance(top, int) or top < 1):
+        raise SizeError("top must be a positive integer")
     dropped, keep, seen = [], [], set()
     for r in rows:
         if r["ticker"] in seen:
@@ -273,7 +285,7 @@ def whole_shares(rupees, prices, order, cap, money, market="equity"):
         shares[best] += step_map[best]
         if market == "crypto":
             shares[best] = round(shares[best], 6)
-        left -= prices[best]
+        left -= prices[best] * step_map[best]
     return shares
 
 
@@ -297,12 +309,17 @@ def size(rows, cfg, budget=None, prices=None, top=None, market="equity"):
     market == 'crypto': fractional lot precision by coin price tier
     (1 whole unit < 500 INR, 0.01 for 500-10,000, 0.001 for 10,000-200,000,
     0.0001 for > 200,000 like BTC-INR and ETH-INR)."""
-    budget = float(budget if budget is not None else (cfg.get("budget") or 0))
+    if market not in ("equity", "crypto"):
+        raise SizeError("market must be equity or crypto")
+    budget = _number(budget if budget is not None else (cfg.get("budget") or 0), "budget")
     if budget <= 0:
         raise SizeError("no budget: pass --budget or set \"budget\" in trader/config.json")
-    buf_pct = float(cfg.get("cash_buffer_pct", 10))
-    cap_pct = float(cfg.get("max_position_pct", 25))
-    min_order = float(cfg.get("min_order_inr", 500) or 0)
+    buf_pct = _number(cfg.get("cash_buffer_pct", 10), "cash_buffer_pct")
+    cap_pct = _number(cfg.get("max_position_pct", 25), "max_position_pct")
+    min_order = _number(cfg.get("min_order_inr", 500), "min_order_inr")
+    max_order = _number(cfg.get("max_order_inr", 200000), "max_order_inr")
+    if min_order < 0 or max_order < 0 or (max_order and min_order > max_order):
+        raise SizeError("order limits must be nonnegative, with minimum no greater than maximum")
     if not 0 <= buf_pct < 100:
         raise SizeError("cash_buffer_pct must be between 0 and 100")
     if not 0 < cap_pct <= 100:
@@ -310,7 +327,12 @@ def size(rows, cfg, budget=None, prices=None, top=None, market="equity"):
     if market == "equity" and cfg.get("fractional"):
         raise SizeError("\"fractional\": true is not allowed: NSE/BSE sell whole "
                         "equity shares only (remove the key or set it to false)")
-    prices = prices or {}
+    prices = {nse_symbol(t): _number(p, "price for %s" % t)
+              for t, p in (prices or {}).items()}
+    if any(p <= 0 for p in prices.values()):
+        raise SizeError("prices must be positive")
+
+    rows = parse_weights(rows)
 
     keep, dropped = normalise(rows, cfg.get("blocked"), top)
     if not keep:
@@ -319,6 +341,7 @@ def size(rows, cfg, budget=None, prices=None, top=None, market="equity"):
     cash_buffer = round(budget * buf_pct / 100.0, 2)
     investable = round(budget - cash_buffer, 2)
     cap = round(budget * cap_pct / 100.0, 2)
+    allocation_cap = min(cap, max_order) if max_order else cap
 
     missing = [r["ticker"] for r in keep if not prices.get(r["ticker"])]
     if missing:
@@ -331,10 +354,10 @@ def size(rows, cfg, budget=None, prices=None, top=None, market="equity"):
         tot = sum(r["source_weight"] for r in live)
         for r in live:
             r["weight"] = 100.0 * r["source_weight"] / tot
-        exact, capped = allocate(live, investable, cap)
+        exact, capped = allocate(live, investable, allocation_cap)
         order = [r["ticker"] for r in sorted(live, key=lambda r: -exact[r["ticker"]])]
-        rupees = round_to_rupees(exact, capped, order, cap)
-        shares = whole_shares(rupees, prices, order, cap, sum(rupees.values()), market=market)
+        rupees = round_to_rupees(exact, capped, order, allocation_cap)
+        shares = whole_shares(rupees, prices, order, allocation_cap, sum(rupees.values()), market=market)
         rupees = {t: round(shares[t] * prices[t], 2) for t in order}
         small = [r for r in live if rupees[r["ticker"]] < min_order - EPS]
         if not small:
@@ -364,7 +387,8 @@ def size(rows, cfg, budget=None, prices=None, top=None, market="equity"):
         "budget": budget, "currency": "INR", "exchange": cfg.get("exchange", "NSE"),
         "cash_buffer_pct": buf_pct, "cash_buffer": cash_buffer,
         "investable": investable, "max_position_pct": cap_pct, "cap": cap,
-        "min_order_inr": min_order, "whole_shares": True,
+        "min_order_inr": min_order, "max_order_inr": max_order,
+        "allocation_cap": allocation_cap, "whole_shares": market == "equity",
         "positions": positions, "invested": invested,
         "idle": round(investable - invested, 2), "dropped": dropped,
     }
@@ -384,8 +408,11 @@ def orders_from(result, source="", market="equity"):
         if source:
             why = "%s, copying %s" % (why, source)
         if p["capped"]:
-            why += "; capped at %s%% of the %s budget" % (
-                _num(result["max_position_pct"]), money(result["budget"]))
+            if result.get("allocation_cap", result["cap"]) < result["cap"]:
+                why += "; capped at the %s maximum order" % money(result["allocation_cap"])
+            else:
+                why += "; capped at %s%% of the %s budget" % (
+                    _num(result["max_position_pct"]), money(result["budget"]))
         if market == "crypto":
             qty_str = ("%.6f" % p["shares"]).rstrip("0").rstrip(".")
         else:
@@ -410,9 +437,7 @@ def write_orders(path, orders, result, cfg, source=""):
         "source": source,
         "orders": orders,
     }
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(doc, fh, indent=2)
-        fh.write("\n")
+    atomic_write_json(path, doc)
 
 
 # ---------------------------------------------------------------- report
@@ -443,11 +468,14 @@ def report(result, orders, source=""):
     lines.append("%-11s %-24s %8s %14s %12s %8s  %s" % (
         "ticker", "name", "weight", "rupees", "price", "shares", "note"))
     for p in r["positions"]:
-        row = "%-11s %-24s %7.2f%% %14s %12s %8d" % (
+        row = "%-11s %-24s %7.2f%% %14s %12s %8s" % (
             p["ticker"], (p["name"] or "")[:24], p["weight"], money(p["inr"]),
             money(p["price"]), p["shares"])
         if p["capped"]:
-            row += "  capped at %s%%" % _num(r["max_position_pct"])
+            if r.get("allocation_cap", r["cap"]) < r["cap"]:
+                row += "  capped at %s maximum order" % money(r["allocation_cap"])
+            else:
+                row += "  capped at %s%%" % _num(r["max_position_pct"])
         lines.append(row)
     lines.append("%-11s %-24s %8s %14s" % ("", "invested", "", money(r["invested"])))
     lines.append("%-11s %-24s %8s %14s" % ("", "cash buffer", "", money(r["cash_buffer"])))
@@ -456,7 +484,7 @@ def report(result, orders, source=""):
         lines.append("")
         why = "whole shares do not divide the budget evenly"
         if r["positions"] and all(p.get("capped") for p in r["positions"]):
-            why = "every stock is at its cap; add stocks or raise max_position_pct"
+            why = "every stock is at its cap; position and order limits leave this cash unallocated"
         lines.append("Left idle %s: %s." % (money(r["idle"]), why))
     for d in r["dropped"]:
         lines.append("Dropped %s: %s" % (d["ticker"], d["reason"]))

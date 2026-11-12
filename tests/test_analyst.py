@@ -28,9 +28,8 @@ class Quarters(unittest.TestCase):
         self.assertIsNone(facts.quarter_end("Q3 FY26"))
 
     def test_nse_rows_are_in_inr(self):
-        r = facts.analyse(facts.parse_nse_results(
-            json.load(open(os.path.join(DIR, "results-RELIANCE.json"),
-                           encoding="utf-8"))), quarters=1)
+        with open(os.path.join(DIR, "results-RELIANCE.json"), encoding="utf-8") as fh:
+            r = facts.analyse(facts.parse_nse_results(json.load(fh)), quarters=1)
         row = r["rows"][0]
         self.assertEqual(row["end"], "2026-09-30")
         self.assertEqual(row["revenue"], 254000.0 * facts.CRORE)

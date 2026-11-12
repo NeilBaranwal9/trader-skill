@@ -195,14 +195,19 @@ class StructureMapping(unittest.TestCase):
 class LiquidityMapping(unittest.TestCase):
     def test_detects_pdh_pdl(self):
         candles = make_candles([100, 105, 103, 108, 106, 109, 107, 104])
+        for i, c in enumerate(candles):
+            c["timestamp"] = datetime.datetime(2026, 10, 21 if i < 4 else 22, 9, 15 + 5 * (i % 4))
         liquidity = smc.map_liquidity(candles)
         pdh = [l for l in liquidity["external"] if l["type"] == "PDH"]
         pdl = [l for l in liquidity["external"] if l["type"] == "PDL"]
-        self.assertTrue(len(pdh) >= 1)
-        self.assertTrue(len(pdl) >= 1)
+        self.assertEqual(pdh[0]["price"], max(c["high"] for c in candles[:4]))
+        self.assertEqual(pdl[0]["price"], min(c["low"] for c in candles[:4]))
 
     def test_swept_levels_marked(self):
         candles = make_candles([100, 105, 103, 108, 106, 109, 107, 104, 110])
+        for i, c in enumerate(candles):
+            c["timestamp"] = datetime.datetime(2026, 10, 21 if i < 4 else 22, 9, 15 + 5 * (i % 4))
+        candles[-1]["timestamp"] = datetime.datetime(2026, 10, 22, 10, 0)
         liquidity = smc.map_liquidity(candles)
         swept = [l for l in liquidity["external"] if l["swept"]]
         unswept = [l for l in liquidity["external"] if not l["swept"]]

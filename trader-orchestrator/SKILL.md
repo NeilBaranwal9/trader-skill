@@ -1,101 +1,67 @@
 ---
 name: trader-orchestrator
 description: >-
-  The Multi-Day Live Self-Testing and Auto-Calibration Engine. Runs live
-  on real NSE market data (09:15 to 15:30 IST) watching your watchlist,
-  triggers the SMC Playbook Engine (trader-smc) to detect the five entry
-  models M1-M5, runs the reverse-engineered Kronos-2K forecaster
-  (trader-kronos) on each setup, logs virtual shadow trades into a
-  persistent ledger, then grades every open trade against real market
-  High/Low ticks on each subsequent candle close (MFE, MAE, TP1/TP2/SL
-  hit, stop-hunt validation, Kronos trajectory error). Continuously
-  updates calibration_weights.json so the system learns which Playbook
-  entry models and Kronos confidence thresholds perform best on each NSE
-  stock or index. Use when the user says "run the self-test", "how did
-  the self-tester perform", "show me the shadow trade results",
-  "calibrate the models", "back-test the playbook", "what is the win
-  rate", or wants the system to grade its own intelligence on live data.
-argument-hint: "[run|loop|summary|reset] [symbols]"
+  Record and grade virtual NSE setup trades from completed candles, and
+  summarize observed paper outcomes by symbol and model. Use for shadow
+  trade runs or their results. It does not place orders, automatically fit
+  model thresholds, or provide a historical backtest engine.
+metadata:
+  argument-hint: "[run|loop|summary|reset] [symbols]"
 ---
 
-# trader-orchestrator
+# Shadow trade observations
 
-The Live Self-Testing Engine closes the feedback loop: it runs the
-Playbook engine and the Kronos forecaster against live NSE market data,
-logs every setup as a virtual shadow trade, grades the outcome against
-what the market actually printed, and learns which models work best on
-which symbols.
-
-`${SKILL_DIR}` below is this skill's folder.
+Install this folder alongside `trader-smc` and `trader-kronos`. NumPy is
+required; forecasts additionally need Pandas, PyTorch and local weights.
+Missing forecasts are recorded as unavailable and do not become evidence.
 
 ```bash
-python "${SKILL_DIR}/live_self_tester.py" run RELIANCE TCS HDFCBANK
-python "${SKILL_DIR}/live_self_tester.py" loop RELIANCE TCS HDFCBANK --interval 300
+python "${SKILL_DIR}/live_self_tester.py" run RELIANCE TCS --no-kronos
+python "${SKILL_DIR}/live_self_tester.py" loop RELIANCE --interval 300 --max-iterations 12
 python "${SKILL_DIR}/live_self_tester.py" summary
-python "${SKILL_DIR}/live_self_tester.py" reset
 ```
 
-## How it works
+`${SKILL_DIR}` is this folder. Invoke from the user's project so mutable
+state stays in `trader/state/`. `TRADER_STATE_DIR` overrides that directory.
+Existing ledgers stored inside an installed skill folder are not migrated
+or mixed into corrected statistics automatically.
 
-1. **Fetch**: Pulls the latest 5-minute candles from Yahoo Finance for
-   each symbol in the watchlist (with the `.NS` suffix via
-   `trader_india_utils.py`).
+## Simulation contract
 
-2. **Detect**: Runs `smc_engine.analyze()` on the candles. If any of
-   the five entry models (M1-M5) trigger, it captures the setup.
+1. Fetch completed five-minute candles. Process each symbol independently.
+2. Detect a current SMC candidate with the 3 B's and valid entry/stop/target
+   ordering. Keep only one active hypothesis per symbol; repeated polling
+   does not duplicate the same setup.
+3. A new hypothesis starts **pending**, with a one-share limit at the signal
+   close. It can fill only on a later completed candle that reaches entry;
+   it expires after 24 distinct unfilled bars.
+4. Once filled, exit the whole simulated position at TP1 or the hard stop.
+   TP2 is a reference level, not a separately measured exit strategy.
+   Same-bar stop/target collisions use the stop first. A gap through a stop
+   uses the worse opening price. A wick-only entry does not claim a target
+   that might have occurred before the fill.
+5. Grade each bar once. Completed trades cannot be rewritten by later bars.
+   Record fill/exit times, excursions and indicative delivery-charge P&L.
+6. Summarize only corrected `simulation_version: 2` observations. Legacy
+   records remain preserved but are excluded from current performance.
 
-3. **Forecast**: Runs `kronos_extended.KronosExtendedPredictor` with 30
-   Monte Carlo trajectories to compute win_prob_tp1, win_prob_tp2,
-   stop_hunt_prob and displacement_prob against the entry's TP1, TP2 and
-   SL levels.
+Writes use atomic file replacement. A ledger lock rejects concurrent writers
+rather than losing updates. If a process crashed and left a lock file, inspect
+whether a writer still runs before removing that lock.
 
-4. **Log**: Writes the shadow trade to
-   `state/self_test_ledger.json` with the full Playbook rule trace
-   (trend, 3 B's, killzone, entry model, Kronos probabilities) and the
-   statutory friction estimate (STT, exchange charges, stamp duty, GST).
+## Limits and reporting
 
-5. **Grade**: On every subsequent cycle, checks all open shadow trades
-   against the latest candles. Records MFE (Maximum Favorable
-   Excursion), MAE (Maximum Adverse Excursion), and whether TP1, TP2 or
-   SL was hit first. Validates whether Kronos's stop_hunt_prob was
-   correct (did price sweep the OB before displacing).
+These are descriptive paper observations. `calibration_weights.json` stores
+counts, win rates and P&L; it does **not** learn a new model, fit thresholds,
+or establish future expectancy. A win means positive net simulated P&L.
+The one-share transaction-cost estimate excludes broker-specific charges,
+slippage, partial fills and market impact. Delayed Yahoo bars cannot verify
+actual order execution. OHLC cannot resolve within-bar path ambiguity.
 
-6. **Calibrate**: Updates `state/calibration_weights.json` with per-model
-   and per-symbol win rates, total PnL, and average R:R, so the system
-   learns which setups have the highest real-world expectancy.
+Report sample count, timeframe, simulation version, cost assumptions and
+open/pending/expired positions separately. Do not present old included-in-
+source ledgers as an independently verified track record. Historical
+walk-forward evaluation and forecast-error calibration remain separate work.
 
-## The ledger schema
-
-Each shadow trade in `self_test_ledger.json`:
-
-| field | what |
-| --- | --- |
-| id | symbol + model + timestamp |
-| symbol, model, direction | the setup |
-| entry_time, entry_price | when and where |
-| sl, tp1, tp2 | the structural levels from the dealing range |
-| status | open, tp1_hit, tp2_hit, sl_hit |
-| mfe, mae | Maximum Favorable/Adverse Excursion in INR |
-| friction_inr | estimated STT + exchange + stamp + GST |
-| pnl | net result after friction |
-| kronos_probabilities | win_prob_tp1, win_prob_tp2, stop_hunt_prob |
-| trend, three_bs, killzone | the Playbook rule trace at entry |
-
-## What it reads and writes
-
-| file | what |
-| --- | --- |
-| Live Yahoo Finance `.NS` data | 5m candles for each symbol |
-| `trader-smc/smc_engine.py` | the 11-chapter Playbook detection |
-| `trader-kronos/kronos_extended.py` | the Kronos-2K Monte Carlo forecaster |
-| `state/self_test_ledger.json` | the shadow trade ledger |
-| `state/calibration_weights.json` | the learned model/symbol calibration |
-
-## Safety
-
-- Education and tooling, not financial advice. Shadow trades are
-  virtual; no real order is ever placed.
-- This skill never calls a broker. It logs, grades and calibrates only.
-- Kronos is skipped gracefully if PyTorch is unavailable; the SMC
-  engine alone still detects and logs setups.
-- No options, intraday leverage, derivatives, short selling or margin.
+`reset` clears the selected ledger and calibration; use it only for an
+explicit reset request. This skill never calls a broker.

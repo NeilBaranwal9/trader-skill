@@ -1,0 +1,7 @@
+-r requirements.txt
+# Optional model inference. Choose a torch build appropriate for your CPU/GPU.
+torch>=2.2,<3
+einops>=0.8,<1
+huggingface_hub>=0.33,<1
+safetensors>=0.6,<1
+tqdm>=4.66,<5

@@ -1,5 +1,12 @@
 # Playbook Compilation Verification Log
 
+> Historical source-compilation record, retained for provenance. This document
+> does not verify executable rule coverage, forecast accuracy, or trading
+> profitability. The source files listed below were not re-audited in the
+> 2026-11-12 software review. Current regression checks cover selected software
+> behavior; the Pine overlay has a deliberately narrower scope than the Python
+> engine. Interpret the original checklist as a transcription claim.
+
 Compiled: 2026-10-22
 Compiler: GLM 5.3 inside OpenCode (Principal Quantitative Reverse-Engineer)
 

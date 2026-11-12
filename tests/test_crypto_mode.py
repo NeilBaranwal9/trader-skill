@@ -47,7 +47,7 @@ class ClosedCandleSeparation(unittest.TestCase):
         self.assertEqual(len(closed), len(candles) - 1)
 
     def test_crypto_analyze_uses_closed_candles(self):
-        candles = make_candles([100, 102, 104, 106, 108, 110, 112, 114, 116, 118])
+        candles = make_candles([100, 102, 104, 106, 108, 110, 112, 114, 116, 118, 120])
         candles[-1]["timestamp"] = datetime.datetime.now() + datetime.timedelta(minutes=5)
         state = smc.analyze(candles, market="crypto")
         self.assertEqual(state["market"], "crypto")
@@ -70,9 +70,9 @@ class LTFDisplacementGate(unittest.TestCase):
 
     def setUp(self):
         self.candles = make_candles([100, 102, 104, 106, 108, 110, 112, 114, 116, 118])
-        self.structure = {"trend": "up", "idm_active": None, "idm_swept": False, "events": []}
+        self.structure = {"trend": "up", "idm_active": None, "idm_swept": True, "events": []}
         self.fvgs = []
-        self.blocks = [{"direction": "bullish", "proximal": 108, "distal": 110,
+        self.blocks = [{"direction": "bullish", "proximal": 110, "distal": 108,
                         "mt": 109, "zone_type": "body", "mitigated": False,
                         "is_first": True, "is_extreme": False, "block_type": "STANDARD_OB"}]
         self.liquidity = {"external": [], "internal": [], "eqh": [], "eql": []}
@@ -407,7 +407,7 @@ class BTCMacroRegimeGate(unittest.TestCase):
         state = self._make_buy_state()
         btc_regime = {"bearish": False, "btc_1h_trend": "up", "btc_15m_trend": "up"}
         decision = brain.decide(state, market="crypto", btc_regime=btc_regime,
-                               current_price=100.0)
+                               kronos_probs={"prob_up": 0.60, "p50": 102.0}, current_price=100.0)
         self.assertEqual(decision["recommendation"], "BUY_LIMIT")
 
     def test_buy_vetoed_when_btc_bearish(self):

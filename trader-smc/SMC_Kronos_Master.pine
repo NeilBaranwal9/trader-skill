@@ -1,320 +1,151 @@
 //@version=5
-indicator("SMC Kronos Master - 11-Chapter Playbook", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500)
+indicator("SMC Structure and FVG Research Overlay", overlay=true, max_boxes_count=100, max_lines_count=100, max_labels_count=200)
 
-// ============================================================ INPUTS
-grpStruct = "Structure (Ch 3)"
-grpFVG = "FVG / Imbalance (Ch 4)"
-grpBlocks = "Order Blocks (Ch 4, 7)"
-grpLiq = "Liquidity (Ch 5)"
-grpRange = "Dealing Range / OTE (Ch 9-10)"
-grpKZ = "Killzones / CBDR (Ch 10)"
-grpModels = "Entry Models (Ch 6)"
-grpDash = "Dashboard"
+// Visual research aid. No Kronos inference or automated order execution occurs here.
+// Pivots become available swingLen bars after their anchor; alerts use confirmation time.
+swingLen = input.int(5, "Pivot confirmation bars", minval=2, maxval=50)
+showBOS = input.bool(true, "Show structure breaks")
+showSweeps = input.bool(true, "Show liquidity sweeps")
+showFVG = input.bool(true, "Show unfilled FVG zones")
+fvgMinGap = input.float(0.0, "Minimum FVG gap (%)", minval=0.0, step=0.1)
+maxFVG = input.int(40, "Maximum FVG zones", minval=1, maxval=80)
+showPD = input.bool(true, "Show previous completed day high / low")
+showRange = input.bool(true, "Show confirmed swing range")
+showOTE = input.bool(true, "Show directional OTE zone")
+showKZ = input.bool(true, "Show IST time windows")
+showOR = input.bool(true, "Show 09:15-09:30 IST range (intraday <=15m)")
+showDashboard = input.bool(true, "Show research dashboard")
 
-swingLen = input.int(5, "Swing Detection Length", minval=2, group=grpStruct)
-showBOS = input.bool(true, "Show BOS (body close only)", group=grpStruct)
-showCHoCH = input.bool(true, "Show CHoCH", group=grpStruct)
-showIDM = input.bool(true, "Show IDM (inducement)", group=grpStruct)
-showSweeps = input.bool(true, "Show Liquidity Sweeps", group=grpStruct)
-
-showFVG = input.bool(true, "Show FVG Zones", group=grpFVG)
-fvgMinGap = input.float(0.0, "Minimum FVG Gap %", minval=0.0, step=0.1, group=grpFVG)
-
-showOB = input.bool(true, "Show Order Blocks", group=grpBlocks)
-showMT = input.bool(true, "Show 50% Mean Threshold lines", group=grpBlocks)
-
-showPDH_PDL = input.bool(true, "Show PDH / PDL", group=grpLiq)
-showEQ = input.bool(true, "Show Equal Highs / Lows", group=grpLiq)
-
-showDR = input.bool(true, "Show Dealing Range", group=grpRange)
-showOTE = input.bool(true, "Show OTE Zone (0.618-0.786)", group=grpRange)
-
-showKZ = input.bool(true, "Show IST Killzones", group=grpKZ)
-showCBDR = input.bool(true, "Show Opening Range CBDR (09:15-09:30)", group=grpKZ)
-
-showModels = input.bool(true, "Show Entry Models M1-M5", group=grpModels)
-showDashboard = input.bool(true, "Show Dashboard", group=grpDash)
-
-// ============================================================ COLORS
-colorBull = color.new(color.green, 70)
-colorBear = color.new(color.red, 70)
-colorFVGBull = color.new(color.teal, 80)
-colorFVGBear = color.new(color.orange, 80)
-colorOB = color.new(color.blue, 80)
-colorMT = color.new(color.gray, 50)
-colorLiq = color.new(color.purple, 60)
-colorKZ = color.new(color.yellow, 92)
-colorDR = color.new(color.gray, 85)
-colorOTE = color.new(color.gold, 85)
-
-// ============================================================ CH 3: STRUCTURE
-// Swing detection using pivot highs/lows
 ph = ta.pivothigh(high, swingLen, swingLen)
 pl = ta.pivotlow(low, swingLen, swingLen)
+var float swingHigh = na
+var float swingLow = na
+var bool highConsumed = false
+var bool lowConsumed = false
+var int trend = 0
 
-var float lastSwingHigh = na
-var float lastSwingLow = na
-var int lastSwingHighBar = na
-var int lastSwingLowBar = na
-var string trend = na
-var float chochLevel = na
-var int chochBar = na
-var float idmLevel = na
-var int idmBar = na
-var bool idmSwept = false
+if barstate.isconfirmed and not na(ph)
+    swingHigh := ph
+    highConsumed := false
+if barstate.isconfirmed and not na(pl)
+    swingLow := pl
+    lowConsumed := false
 
-if not na(ph)
-    lastSwingHigh := ph
-    lastSwingHighBar := bar_index - swingLen
+breakUp = barstate.isconfirmed and not highConsumed and not na(swingHigh) and close > swingHigh
+breakDown = barstate.isconfirmed and not lowConsumed and not na(swingLow) and close < swingLow
+chochUp = breakUp and trend == -1
+chochDown = breakDown and trend == 1
+sweepHigh = barstate.isconfirmed and not highConsumed and not na(swingHigh) and high > swingHigh and close <= swingHigh
+sweepLow = barstate.isconfirmed and not lowConsumed and not na(swingLow) and low < swingLow and close >= swingLow
 
-if not na(pl)
-    lastSwingLow := pl
-    lastSwingLowBar := bar_index - swingLen
+if breakUp
+    trend := 1
+    highConsumed := true
+    if showBOS
+        label.new(bar_index, high, chochUp ? "CHoCH" : "BOS", style=label.style_label_down, color=color.green, textcolor=color.white, size=size.tiny)
+else if breakDown
+    trend := -1
+    lowConsumed := true
+    if showBOS
+        label.new(bar_index, low, chochDown ? "CHoCH" : "BOS", style=label.style_label_up, color=color.red, textcolor=color.white, size=size.tiny)
 
-// BOS: body close above last swing high (CH03.R02 - body close required)
-bosUp = showBOS and not na(lastSwingHigh) and close > lastSwingHigh and (na(trend) or trend == "up")
-bosDn = showBOS and not na(lastSwingLow) and close < lastSwingLow and (na(trend) or trend == "down")
+if showSweeps and sweepHigh
+    label.new(bar_index, high, "HIGH SWEEP", style=label.style_label_down, color=color.purple, textcolor=color.white, size=size.tiny)
+if showSweeps and sweepLow
+    label.new(bar_index, low, "LOW SWEEP", style=label.style_label_up, color=color.purple, textcolor=color.white, size=size.tiny)
 
-// CHoCH: body close against the trend through the protected swing (CH03.R04 - left swing)
-chochUp = showCHoCH and not na(lastSwingLow) and close > lastSwingLow and trend == "down"
-chochDn = showCHoCH and not na(lastSwingHigh) and close < lastSwingHigh and trend == "up"
+// Candle 1 high < candle 3 low is a bullish gap. Box coordinates are top, bottom.
+bullFVG = barstate.isconfirmed and low > high[2] and high[2] > 0 and (low - high[2]) / high[2] * 100 >= fvgMinGap
+bearFVG = barstate.isconfirmed and high < low[2] and low[2] > 0 and (low[2] - high) / low[2] * 100 >= fvgMinGap
+var box[] gaps = array.new_box()
+var bool[] gapBull = array.new_bool()
+if showFVG and barstate.isconfirmed
+    // Remove fully filled zones before adding the current gap.
+    if array.size(gaps) > 0
+        for i = array.size(gaps) - 1 to 0
+            b = array.get(gaps, i)
+            bullish = array.get(gapBull, i)
+            filled = bullish ? low <= box.get_bottom(b) : high >= box.get_top(b)
+            if filled
+                box.delete(b)
+                array.remove(gaps, i)
+                array.remove(gapBull, i)
+            else
+                box.set_right(b, bar_index + 1)
+    if bullFVG or bearFVG
+        top = bullFVG ? low : low[2]
+        bottom = bullFVG ? high[2] : high
+        b = box.new(bar_index - 2, top, bar_index + 1, bottom, bgcolor=color.new(bullFVG ? color.teal : color.orange, 85), border_color=color.new(bullFVG ? color.teal : color.orange, 55))
+        array.push(gaps, b)
+        array.push(gapBull, bullFVG)
+        if array.size(gaps) > maxFVG
+            box.delete(array.shift(gaps))
+            array.shift(gapBull)
 
-// Liquidity sweep: wick through but body close back inside (CH03.R02)
-sweepHigh = showSweeps and not na(lastSwingHigh) and high > lastSwingHigh and close <= lastSwingHigh
-sweepLow = showSweeps and not na(lastSwingLow) and low < lastSwingLow and close >= lastSwingLow
+// Offset the higher-timeframe expression before lookahead_on: completed day only.
+pdh = request.security(syminfo.tickerid, "D", high[1], lookahead=barmerge.lookahead_on)
+pdl = request.security(syminfo.tickerid, "D", low[1], lookahead=barmerge.lookahead_on)
+plot(showPD ? pdh : na, "Previous day high", color=color.purple, style=plot.style_stepline)
+plot(showPD ? pdl : na, "Previous day low", color=color.purple, style=plot.style_stepline)
 
-if bosUp
-    trend := "up"
-    label.new(bar_index, high, "BOS", style=label.style_label_down, color=colorBull, textcolor=color.white, size=size.tiny)
-if bosDn
-    trend := "down"
-    label.new(bar_index, low, "BOS", style=label.style_label_up, color=colorBear, textcolor=color.white, size=size.tiny)
+// A simple confirmed swing range, not a full course-specific dealing-range model.
+rangeValid = not na(swingHigh) and not na(swingLow) and swingHigh > swingLow
+width = rangeValid ? swingHigh - swingLow : na
+equilibrium = rangeValid ? (swingHigh + swingLow) / 2 : na
+positionPct = rangeValid ? 100 * (close - swingLow) / width : na
+oteA = trend == -1 ? swingLow + 0.618 * width : swingHigh - 0.618 * width
+oteB = trend == -1 ? swingLow + 0.786 * width : swingHigh - 0.786 * width
+plot(showRange ? swingHigh : na, "Swing high", color=color.new(color.gray, 45), style=plot.style_stepline)
+plot(showRange ? swingLow : na, "Swing low", color=color.new(color.gray, 45), style=plot.style_stepline)
+plot(showRange ? equilibrium : na, "Range midpoint", color=color.new(color.gray, 65))
+pA = plot(showOTE and trend != 0 ? oteA : na, "OTE 0.618", color=color.new(#D4AF37, 50))
+pB = plot(showOTE and trend != 0 ? oteB : na, "OTE 0.786", color=color.new(#D4AF37, 50))
+fill(pA, pB, color=color.new(#D4AF37, 88), title="OTE zone")
 
-if chochUp
-    trend := "up"
-    chochLevel := lastSwingLow
-    chochBar := bar_index
-    label.new(bar_index, low, "CHoCH", style=label.style_label_up, color=color.new(color.green, 0), textcolor=color.white, size=size.small)
-    idmLevel := na
-    idmSwept := false
-if chochDn
-    trend := "down"
-    chochLevel := lastSwingHigh
-    chochBar := bar_index
-    label.new(bar_index, high, "CHoCH", style=label.style_label_down, color=color.new(color.red, 0), textcolor=color.white, size=size.small)
-    idmLevel := na
-    idmSwept := false
+minuteIST = hour(time, "Asia/Kolkata") * 60 + minute(time, "Asia/Kolkata")
+weekdayIST = dayofweek(time, "Asia/Kolkata") >= dayofweek.monday and dayofweek(time, "Asia/Kolkata") <= dayofweek.friday
+regularWindow = timeframe.isintraday and weekdayIST and minuteIST >= 555 and minuteIST < 930
+kz1 = showKZ and regularWindow and minuteIST < 585
+kz2 = showKZ and regularWindow and minuteIST >= 585 and minuteIST < 690
+kz3 = showKZ and regularWindow and minuteIST >= 690 and minuteIST < 795
+kz4 = showKZ and regularWindow and minuteIST >= 795 and minuteIST < 885
+bgcolor(kz1 ? color.new(color.yellow, 94) : kz2 ? color.new(color.green, 94) : kz3 ? color.new(color.gray, 94) : kz4 ? color.new(color.blue, 94) : na)
 
-if sweepHigh
-    label.new(bar_index, high, "SWEEP", style=label.style_label_down, color=colorLiq, textcolor=color.white, size=size.tiny)
-if sweepLow
-    label.new(bar_index, low, "SWEEP", style=label.style_label_up, color=colorLiq, textcolor=color.white, size=size.tiny)
-
-// IDM: first left swing (CH03.R05)
-if not na(pl) and (na(idmLevel) or not idmSwept)
-    if na(idmLevel) or pl < idmLevel
-        idmLevel := pl
-        idmBar := bar_index - swingLen
-
-// IDM sweep: wick is enough (CH03.R03)
-if not na(idmLevel) and not idmSwept
-    if low <= idmLevel
-        idmSwept := true
-        if showIDM
-            label.new(bar_index, low, "IDM SWEPT", style=label.style_label_up, color=color.new(color.yellow, 0), textcolor=color.black, size=size.tiny)
-
-if showIDM and not na(idmLevel) and not idmSwept
-    line.new(idmBar, idmLevel, bar_index, idmLevel, color=color.new(color.yellow, 50), style=line.style_dotted, width=1)
-
-// ============================================================ CH 4: FVG
-// Buy-side FVG: first candle high, skip second, third candle low (CH04.R02)
-fvgBullTop = high[2]
-fvgBullBottom = low[0]
-fvgBullActive = showFVG and low > high[2] and (fvgBullTop - fvgBullBottom) / fvgBullTop * 100 > fvgMinGap
-
-// Sell-side FVG: first candle low, skip second, third candle high (CH04.R03)
-fvgBearTop = low[2]
-fvgBearBottom = high[0]
-fvgBearActive = showFVG and high < low[2] and (fvgBearTop - fvgBearBottom) / fvgBearTop * 100 > fvgMinGap
-
-var box[] fvgBoxes = array.new_box()
-
-if fvgBullActive
-    box.new(bar_index - 2, fvgBullBottom, bar_index + 10, fvgBullTop, bgcolor=colorFVGBull, border_color=color.new(color.teal, 50), text="BISI FVG", text_color=color.new(color.teal, 30), text_size=size.tiny)
-if fvgBearActive
-    box.new(bar_index - 2, fvgBearTop, bar_index + 10, fvgBearBottom, bgcolor=colorFVGBear, border_color=color.new(color.orange, 50), text="SIBI FVG", text_color=color.new(color.orange, 30), text_size=size.tiny)
-
-// ============================================================ CH 4/7: ORDER BLOCKS
-// Uptrend OB: last selling candle with FVG above (CH04.R09)
-obBull = showOB and close[1] < open[1] and low > high[2]  // selling candle followed by displacement
-// Downtrend OB: last buying candle with FVG below
-obBear = showOB and close[1] > open[1] and high < low[2]
-
-if obBull
-    float obTop = math.max(open[1], close[1])
-    float obBot = low[1]
-    box.new(bar_index - 1, obBot, bar_index + 20, obTop, bgcolor=colorOB, border_color=color.new(color.blue, 40), text="OB", text_color=color.new(color.blue, 20), text_size=size.tiny)
-    if showMT
-        float mt = (obTop + obBot) / 2
-        line.new(bar_index - 1, mt, bar_index + 20, mt, color=colorMT, style=line.style_dotted, width=1)
-
-if obBear
-    float obTop = high[1]
-    float obBot = math.min(open[1], close[1])
-    box.new(bar_index - 1, obBot, bar_index + 20, obTop, bgcolor=color.new(color.red, 80), border_color=color.new(color.red, 40), text="OB", text_color=color.new(color.red, 20), text_size=size.tiny)
-    if showMT
-        float mt = (obTop + obBot) / 2
-        line.new(bar_index - 1, mt, bar_index + 20, mt, color=colorMT, style=line.style_dotted, width=1)
-
-// ============================================================ CH 5: LIQUIDITY
-// PDH / PDL
-var float pdh = na
-var float pdl = na
 newDay = ta.change(time("D")) != 0
-if newDay
-    pdh := high[1]
-    pdl := low[1]
-
-if showPDH_PDL and not na(pdh)
-    line.new(bar_index - 1, pdh, bar_index, pdh, color=color.new(color.purple, 40), style=line.style_solid, width=1)
-    label.new(bar_index, pdh, "PDH", style=label.style_none, textcolor=color.purple, size=size.tiny)
-if showPDH_PDL and not na(pdl)
-    line.new(bar_index - 1, pdl, bar_index, pdl, color=color.new(color.purple, 40), style=line.style_solid, width=1)
-    label.new(bar_index, pdl, "PDL", style=label.style_none, textcolor=color.purple, size=size.tiny)
-
-// Equal highs/lows detection (CH05.R09)
-eqh = showEQ and not na(ph) and not na(ph[1]) and math.abs(ph - ph[1]) / ph < 0.001
-eql = showEQ and not na(pl) and not na(pl[1]) and math.abs(pl - pl[1]) / pl < 0.001
-if eqh
-    label.new(bar_index - swingLen, ph, "EQH", style=label.style_label_down, color=colorLiq, textcolor=color.white, size=size.tiny)
-if eql
-    label.new(bar_index - swingLen, pl, "EQL", style=label.style_label_up, color=colorLiq, textcolor=color.white, size=size.tiny)
-
-// ============================================================ CH 8: ITH / ITL / STH / STL
-// Three-candle formation: middle candle is the extreme (CH08.R01)
-isSTH = high[1] > high[2] and high[1] > high[0]
-isSTL = low[1] < low[2] and low[1] < low[0]
-
-// ============================================================ CH 9: DEALING RANGE
-var float drHigh = na
-var float drLow = na
-if bar_index % 50 == 0 or na(drHigh)
-    drHigh := ta.highest(high, 50)
-    drLow := ta.lowest(low, 50)
-
-drEq = (drHigh + drLow) / 2
-drPos = (close - drLow) / math.max(drHigh - drLow, syminfo.mintick)
-drZone = drPos < 0.5 ? "DISCOUNT" : "PREMIUM"
-
-if showDR and not na(drHigh)
-    box.new(bar_index - 50, drLow, bar_index, drHigh, bgcolor=color.new(drPos < 0.5 ? color.green : color.red, 95), border_color=color.new(color.gray, 70))
-    line.new(bar_index - 50, drEq, bar_index, drEq, color=color.new(color.gray, 50), style=line.style_dashed, width=1)
-    label.new(bar_index, drEq, "EQ 0.5", style=label.style_none, textcolor=color.gray, size=size.tiny)
-
-// OTE zone (CH10.R11): 0.618, 0.705, 0.786
-ote618 = drHigh - 0.618 * (drHigh - drLow)
-ote705 = drHigh - 0.705 * (drHigh - drLow)
-ote786 = drHigh - 0.786 * (drHigh - drLow)
-
-if showOTE and not na(drHigh)
-    box.new(bar_index - 50, ote786, bar_index, ote618, bgcolor=colorOTE, border_color=color.new(color.gold, 40))
-    label.new(bar_index, ote705, "OTE", style=label.style_none, textcolor=color.gold, size=size.tiny)
-
-// ============================================================ CH 10: KILLZONES
-inKZ1 = showKZ and hour(time, "Asia/Kolkata") == 9 and minute(time, "Asia/Kolkata") >= 15 and minute(time, "Asia/Kolkata") < 45
-inKZ2 = showKZ and (hour(time, "Asia/Kolkata") == 9 and minute(time, "Asia/Kolkata") >= 45) or (hour(time, "Asia/Kolkata") == 10) or (hour(time, "Asia/Kolkata") == 11 and minute(time, "Asia/Kolkata") < 30)
-inKZ3 = showKZ and (hour(time, "Asia/Kolkata") == 11 and minute(time, "Asia/Kolkata") >= 30) or (hour(time, "Asia/Kolkata") == 12) or (hour(time, "Asia/Kolkata") == 13 and minute(time, "Asia/Kolkata") < 15)
-inKZ4 = showKZ and (hour(time, "Asia/Kolkata") == 13 and minute(time, "Asia/Kolkata") >= 15) or (hour(time, "Asia/Kolkata") == 14 and minute(time, "Asia/Kolkata") < 45)
-
-bgcolor(inKZ1 ? color.new(color.yellow, 95) : inKZ2 ? color.new(color.green, 95) : inKZ3 ? color.new(color.gray, 95) : inKZ4 ? color.new(color.blue, 95) : na)
-
-// Opening Range CBDR (Ch 10 adapted: 09:15-09:30 IST)
-inOR = showCBDR and hour(time, "Asia/Kolkata") == 9 and minute(time, "Asia/Kolkata") >= 15 and minute(time, "Asia/Kolkata") <= 30
 var float orHigh = na
 var float orLow = na
-var bool orSet = false
-
+var bool orComplete = false
 if newDay
-    orSet := false
     orHigh := na
     orLow := na
+    orComplete := false
+supportedOR = timeframe.isintraday and timeframe.in_seconds() <= 900
+inOR = supportedOR and weekdayIST and minuteIST >= 555 and minuteIST < 570
+if barstate.isconfirmed and inOR
+    orHigh := na(orHigh) ? high : math.max(orHigh, high)
+    orLow := na(orLow) ? low : math.min(orLow, low)
+if barstate.isconfirmed and supportedOR and minuteIST >= 570 and not na(orHigh)
+    orComplete := true
+plot(showOR and orComplete ? orHigh : na, "Opening range high", color=color.orange, style=plot.style_linebr)
+plot(showOR and orComplete ? orLow : na, "Opening range low", color=color.orange, style=plot.style_linebr)
 
-if inOR and not orSet
-    orHigh := math.max(na(orHigh) ? high : orHigh, high)
-    orLow := math.min(na(orLow) ? low : orLow, low)
-if not inOR and not na(orHigh) and not orSet
-    orSet := true
+var table dash = table.new(position.top_right, 2, 5, bgcolor=color.new(color.black, 80))
+if barstate.islast and showDashboard
+    table.cell(dash, 0, 0, "RESEARCH OVERLAY", text_color=color.white)
+    table.cell(dash, 1, 0, "No model forecast", text_color=color.orange)
+    table.cell(dash, 0, 1, "Confirmed trend", text_color=color.gray)
+    table.cell(dash, 1, 1, trend == 1 ? "up" : trend == -1 ? "down" : "unknown", text_color=color.white)
+    table.cell(dash, 0, 2, "Range position", text_color=color.gray)
+    table.cell(dash, 1, 2, rangeValid ? str.tostring(positionPct, "#.#") + "%" : "unknown", text_color=color.white)
+    table.cell(dash, 0, 3, "Unfilled FVGs", text_color=color.gray)
+    table.cell(dash, 1, 3, str.tostring(array.size(gaps)), text_color=color.white)
+    table.cell(dash, 0, 4, "Pivot delay", text_color=color.gray)
+    table.cell(dash, 1, 4, str.tostring(swingLen) + " bars", text_color=color.white)
 
-if showCBDR and orSet and not na(orHigh)
-    line.new(bar_index, orHigh, bar_index + 1, orHigh, color=color.new(color.orange, 50), style=line.style_dashed)
-    line.new(bar_index, orLow, bar_index + 1, orLow, color=color.new(color.orange, 50), style=line.style_dashed)
-    float orRange = orHigh - orLow
-    line.new(bar_index, orHigh + orRange, bar_index + 1, orHigh + orRange, color=color.new(color.orange, 70), style=line.style_dotted)
-    line.new(bar_index, orLow - orRange, bar_index + 1, orLow - orRange, color=color.new(color.orange, 70), style=line.style_dotted)
-
-// ============================================================ CH 10: 3 B's CHECKLIST
-b1LiquidityTaken = idmSwept or sweepHigh or sweepLow
-b2ImbalanceRebalanced = false  // simplified: check if any FVG was entered
-if fvgBullActive or fvgBearActive
-    b2ImbalanceRebalanced := true
-b3MSSDone = not na(chochLevel) or bosUp or bosDn
-
-// ============================================================ CH 6: ENTRY MODELS
-// M1: IDM Sweep (IFSC candle body-closes beyond IDM)
-m1Trigger = showModels and idmSwept and not na(idmLevel)
-
-// M2: First OB (price tapped the first OB after IDM sweep)
-m2Trigger = showModels and idmSwept and (obBull or obBear)
-
-// M5: CHoCH Sweep (CHoCH was swept with a body close)
-m5Trigger = showModels and not na(chochLevel) and ((trend == "up" and close > chochLevel) or (trend == "down" and close < chochLevel))
-
-if m1Trigger
-    label.new(bar_index, idmLevel, "M1", style=label.style_label_up, color=color.new(color.green, 0), textcolor=color.white, size=size.small)
-if m2Trigger
-    label.new(bar_index, low, "M2", style=label.style_label_up, color=color.new(color.blue, 0), textcolor=color.white, size=size.small)
-if m5Trigger
-    label.new(bar_index, chochLevel, "M5", style=label.style_label_down, color=color.new(color.red, 0), textcolor=color.white, size=size.small)
-
-// ============================================================ DASHBOARD
-if showDashboard and barstate.islast
-    var table dash = table.new(position.top_right, 2, 8, bgcolor=color.new(color.black, 80), border_width=1, border_color=color.gray)
-
-    table.cell(dash, 0, 0, "SMC DASHBOARD", text_color=color.white, text_size=size.small)
-    table.cell(dash, 1, 0, "", text_color=color.white)
-
-    table.cell(dash, 0, 1, "Trend", text_color=color.gray, text_size=size.tiny)
-    table.cell(dash, 1, 1, na(trend) ? "..." : trend, text_color=trend == "up" ? color.green : color.red, text_size=size.tiny)
-
-    table.cell(dash, 0, 2, "IDM", text_color=color.gray, text_size=size.tiny)
-    table.cell(dash, 1, 2, na(idmLevel) ? "none" : (idmSwept ? "SWEPT" : "active @ " + str.tostring(idmLevel, format.mintick)), text_color=idmSwept ? color.yellow : color.white, text_size=size.tiny)
-
-    table.cell(dash, 0, 3, "Position", text_color=color.gray, text_size=size.tiny)
-    table.cell(dash, 1, 3, drZone + " (" + str.tostring(drPos * 100, "#.#") + "%)", text_color=drPos < 0.5 ? color.green : color.red, text_size=size.tiny)
-
-    table.cell(dash, 0, 4, "3 B's", text_color=color.gray, text_size=size.tiny)
-    threeBsStr = (b1LiquidityTaken ? "Y" : "N") + "/" + (b2ImbalanceRebalanced ? "Y" : "N") + "/" + (b3MSSDone ? "Y" : "N")
-    table.cell(dash, 1, 4, threeBsStr, text_color=b1LiquidityTaken and b2ImbalanceRebalanced and b3MSSDone ? color.green : color.orange, text_size=size.tiny)
-
-    kzName = inKZ1 ? "Judas/Open" : inKZ2 ? "Morning Disp" : inKZ3 ? "Midday Trap" : inKZ4 ? "Afternoon Disp" : "none"
-    table.cell(dash, 0, 5, "Killzone", text_color=color.gray, text_size=size.tiny)
-    table.cell(dash, 1, 5, kzName, text_color=color.yellow, text_size=size.tiny)
-
-    activeModel = m1Trigger ? "M1 IDM Sweep" : m2Trigger ? "M2 First OB" : m5Trigger ? "M5 CHoCH Sweep" : "none"
-    table.cell(dash, 0, 6, "Entry Model", text_color=color.gray, text_size=size.tiny)
-    table.cell(dash, 1, 6, activeModel, text_color=activeModel != "none" ? color.green : color.gray, text_size=size.tiny)
-
-    table.cell(dash, 0, 7, "OTE levels", text_color=color.gray, text_size=size.tiny)
-    table.cell(dash, 1, 7, str.tostring(ote705, format.mintick), text_color=color.gold, text_size=size.tiny)
-
-// ============================================================ ALERTS
-alertcondition(m1Trigger, "M1 IDM Sweep", "SMC: IDM swept - Model 1 trigger on {{ticker}}")
-alertcondition(m5Trigger, "M5 CHoCH Sweep", "SMC: CHoCH swept - Model 5 trigger on {{ticker}}")
-alertcondition(chochUp, "CHoCH Up", "SMC: Bullish CHoCH on {{ticker}}")
-alertcondition(chochDn, "CHoCH Down", "SMC: Bearish CHoCH on {{ticker}}")
-alertcondition(sweepHigh, "Liquidity Sweep High", "SMC: High sweep on {{ticker}}")
-alertcondition(sweepLow, "Liquidity Sweep Low", "SMC: Low sweep on {{ticker}}")
-
-// Webhook JSON payload
-if m1Trigger or m5Trigger
-    alert('{"symbol":"' + syminfo.ticker + '","model":"' + (m1Trigger ? "M1" : "M5") + '","price":' + str.tostring(close) + ',"trend":"' + (na(trend) ? "none" : trend) + '","time":' + str.tostring(time) + '}', alert.freq_once_per_bar_close)
+// Display switches never change the underlying alert conditions.
+alertcondition(breakUp, "Structure break up", "Confirmed upward structure break on {{ticker}}")
+alertcondition(breakDown, "Structure break down", "Confirmed downward structure break on {{ticker}}")
+alertcondition(chochUp, "CHoCH up", "Confirmed bullish change of character on {{ticker}}")
+alertcondition(chochDown, "CHoCH down", "Confirmed bearish change of character on {{ticker}}")
+alertcondition(sweepHigh, "High sweep", "Confirmed high sweep on {{ticker}}")
+alertcondition(sweepLow, "Low sweep", "Confirmed low sweep on {{ticker}}")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GLM 5.3 Interactive Decision Brain for trader-brain.
+"""Rule-based decision synthesis for trader-brain.
 
 The unified intelligence interface: when the user asks "Analyze RELIANCE",
 "Should I buy INFY?", or "What do my indicators say on BANKNIFTY?", this
@@ -25,7 +25,7 @@ if _HERE not in sys.path:
 
 _ROOT = os.path.dirname(_HERE)
 
-from trader_india_utils import NSEClient, to_yf_ticker, inr
+from trader_india_utils import NSEClient, to_yf_ticker, inr, interval_seconds
 
 SMC_PATH = os.path.join(_ROOT, "trader-smc")
 KRONOS_PATH = os.path.join(_ROOT, "trader-kronos")
@@ -68,90 +68,73 @@ class BrainError(Exception):
 # ---------------------------------------------------------------- data assembly
 
 def fetch_candles(symbol, interval="5m", period="1mo"):
-    """Fetch OHLCV from Yahoo Finance."""
-    import urllib.request as _rq
-    yf_sym = to_yf_ticker(symbol)
-    url = ("https://query1.finance.yahoo.com/v8/finance/chart/%s"
-           "?interval=%s&range=%s" % (yf_sym, interval, period))
-    req = _rq.Request(url, headers={
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                      "AppleWebKit/537.36 (KHTML, like Gecko) "
-                      "Chrome/124.0.0.0 Safari/537.36"})
-    raw = _rq.urlopen(req, timeout=30).read().decode()
-    data = json.loads(raw)
-    result = data["chart"]["result"][0]
-    ts = result["timestamp"]
-    q = result["indicators"]["quote"][0]
-    candles = []
-    for i in range(len(ts)):
-        if q["open"][i] is None:
-            continue
-        candles.append({
-            "timestamp": _dt.datetime.fromtimestamp(ts[i], _dt.timezone(_dt.timedelta(hours=5, minutes=30))),
-            "open": q["open"][i], "high": q["high"][i],
-            "low": q["low"][i], "close": q["close"][i],
-            "volume": q.get("volume", [0] * len(ts))[i] or 0,
-        })
-    return candles
-
+    if not HAS_SMC:
+        raise BrainError("trader-smc is required for candle analysis")
+    return smc.fetch_candles(symbol, interval, period)
 
 def get_institutional_footprint(symbol):
-    """Pull the latest from trader-copycat, trader-pelosi and trader-news.
-    Returns a summary dict; any skill that fails is skipped gracefully."""
-    footprint = {"symbol": symbol, "sources": []}
+    """Report coverage accurately: no institutional feed is queried by this CLI."""
+    return {"symbol": symbol, "available": False, "sources": [],
+            "reason": "Run trader-copycat, trader-pelosi and trader-news separately for current disclosures; these feeds are not integrated into this decision."}
 
-    # trader-copycat: bulk deals (offline if NSE blocked)
-    try:
-        copycat_path = os.path.join(_ROOT, "trader-copycat", "edgar13f.py")
-        if os.path.isfile(copycat_path):
-            footprint["sources"].append("trader-copycat available (run /trader-copycat for live deals)")
-    except Exception:
-        pass
-
-    # trader-pelosi: insider trades
-    try:
-        pelosi_path = os.path.join(_ROOT, "trader-pelosi", "ptr.py")
-        if os.path.isfile(pelosi_path):
-            footprint["sources"].append("trader-pelosi available (run /trader-pelosi for PIT disclosures)")
-    except Exception:
-        pass
-
-    return footprint
-
-
-def get_self_test_record(symbol, orchestrator_state_dir=None):
-    """Pull the self-test track record for this symbol from the ledger."""
+def get_self_test_record(symbol, orchestrator_state_dir=None, model=None):
     if not HAS_TESTER:
-        return {"available": False}
-    ledger_path = os.path.join(ORCH_PATH, "state", "self_test_ledger.json")
+        return {"available": False, "reason": "trader-orchestrator is unavailable"}
+    ledger_path = os.path.join(orchestrator_state_dir, "self_test_ledger.json") if orchestrator_state_dir else tester.LEDGER_PATH
     if not os.path.isfile(ledger_path):
         return {"available": False, "reason": "no self-test ledger yet"}
     try:
         with open(ledger_path, encoding="utf-8") as fh:
             ledger = json.load(fh)
-        trades = [t for t in ledger.get("trades", []) if t.get("symbol") == symbol.upper()]
+        if not isinstance(ledger, dict) or not isinstance(ledger.get("trades"), list) or any(not isinstance(t, dict) for t in ledger["trades"]):
+            raise ValueError("self-test ledger needs a trades list containing trade objects")
+        relevant = [t for t in ledger.get("trades", []) if t.get("symbol") == symbol.upper()
+                    and (model is None or t.get("model") == model)]
+        trades = [t for t in relevant if t.get("simulation_version") == 2]
         closed = [t for t in trades if t.get("status") in ("tp1_hit", "tp2_hit", "sl_hit")]
-        wins = [t for t in closed if t["status"] in ("tp1_hit", "tp2_hit")]
-        wr = len(wins) / len(closed) if closed else 0
-        return {"available": True, "trades": len(trades), "closed": len(closed),
-                "win_rate": round(wr, 4),
-                "total_pnl": round(sum(t.get("pnl", 0) for t in closed), 2)}
-    except Exception as exc:
+        return {"available": bool(trades), "model": model, "trades": len(trades), "closed": len(closed),
+                "legacy_excluded": len(relevant) - len(trades),
+                "win_rate": round(sum(t.get("pnl", 0) > 0 for t in closed) / len(closed), 4) if closed else 0,
+                "total_pnl": round(sum(t.get("pnl", 0) for t in closed), 2),
+                "interpretation": "paper observations, one-share TP1 exits; no validated live expectancy"}
+    except (OSError, ValueError, TypeError) as exc:
         return {"available": False, "error": str(exc)}
 
-
-# ---------------------------------------------------------------- decision logic
-
-def compute_rr(entry, sl, tp1, tp2, direction):
-    """Net post-friction risk-to-reward ratios."""
+def compute_rr(entry, sl, tp1, tp2, direction, market="equity"):
+    """Net reward/risk after an indicative delivery transaction-cost estimate."""
+    if direction not in ("up", "down", "buy", "sell"):
+        raise BrainError("direction must be buy or sell")
+    if not all(math.isfinite(v) and v > 0 for v in (entry, sl, tp1, tp2)):
+        raise BrainError("entry, stop and targets must be positive and finite")
+    buy = direction in ("up", "buy")
+    if not (sl < entry < tp1 <= tp2 if buy else tp2 <= tp1 < entry < sl):
+        raise BrainError("stop and targets must be on the correct sides of entry")
+    if market not in ("equity", "crypto"):
+        raise BrainError("market must be equity or crypto")
+    friction = (round(entry * 0.002, 2) if market == "crypto" else
+                tester.round_trip_friction(entry) if HAS_TESTER else entry * 0.002220092)
     risk = abs(entry - sl)
-    if risk < 0.01:
-        return {"rr_tp1": 0, "rr_tp2": 0, "risk_inr": 0}
-    rr1 = abs(tp1 - entry) / risk
-    rr2 = abs(tp2 - entry) / risk
-    return {"rr_tp1": round(rr1, 2), "rr_tp2": round(rr2, 2),
-            "risk_inr": round(risk, 2)}
+    return {"rr_tp1": round((abs(tp1 - entry) - friction) / (risk + friction), 2),
+            "rr_tp2": round((abs(tp2 - entry) - friction) / (risk + friction), 2),
+            "risk_inr": round(risk, 2), "estimated_friction_inr": friction,
+            "basis": ("illustrative crypto round-trip fee 0.2%; excludes VDA income tax, TDS cash effects and slippage" if market == "crypto" else
+                      "estimated delivery charges; excludes income tax, broker-specific charges and slippage")}
 
+
+def _execution_levels(state, current):
+    dr = state.get("dealing_range") or {}
+    trend = state["structure"]["trend"]
+    if trend == "up":
+        sl, tp1, tp2 = dr["low"], dr["equilibrium"], dr["high"]
+        ote = dr.get("ote", {})
+        target = ote.get(0.705, ote.get("0.705", current))
+        entry = min(current, target)
+    else:
+        sl, tp1, tp2 = dr["high"], dr["equilibrium"], dr["low"]
+        ote = dr.get("ote_sell", {})
+        target = ote.get(0.705, ote.get("0.705", current))
+        entry = max(current, target)
+    return entry, sl, tp1, tp2
 
 def decide(state, kronos_probs=None, self_test=None, current_price=None,
            market="equity", btc_regime=None):
@@ -164,6 +147,8 @@ def decide(state, kronos_probs=None, self_test=None, current_price=None,
     - Kronos+SMC Confluence: only emit BUY when BOTH SMC confirms an
       entry model AND Kronos shows prob_up >= 0.55 with
       p50_target > entry_price * 1.006."""
+    if not state or not state.get("structure"):
+        return {"recommendation": "AVOID", "reasoning": ["No valid structural analysis is available."]}
     trend = state["structure"]["trend"]
     idm_active = state["structure"].get("idm_active")
     idm_swept = state["structure"].get("idm_swept", False)
@@ -228,6 +213,9 @@ def decide(state, kronos_probs=None, self_test=None, current_price=None,
 
     # --- CRYPTO MODE ADDITIONAL GATES ---
     if market == "crypto" and recommendation in ("BUY_LIMIT",):
+        if not btc_regime or btc_regime.get("available") is False or btc_regime.get("known") is False or btc_regime.get("btc_1h_trend") not in ("up", "down") or btc_regime.get("btc_15m_trend") not in ("up", "down"):
+            recommendation = "WAIT_FOR_LTF_MSS"
+            reasoning.append("BTC regime data is unavailable; crypto confluence cannot be established.")
         # Gate 1: BTC Macro Regime Gate
         if btc_regime and btc_regime.get("bearish"):
             recommendation = "AVOID"
@@ -237,11 +225,17 @@ def decide(state, kronos_probs=None, self_test=None, current_price=None,
                                  btc_regime.get("btc_15m_trend", "?")))
 
         # Gate 2: Kronos + SMC Confluence
+        if recommendation == "BUY_LIMIT" and not kronos_probs:
+            recommendation = "WAIT_FOR_LTF_MSS"
+            reasoning.append("Kronos forecast unavailable; required crypto confluence is missing.")
         if recommendation == "BUY_LIMIT" and kronos_probs:
             prob_up = kronos_probs.get("prob_up", 0)
             p50 = kronos_probs.get("p50", 0)
             entry = current_price or 0
-            if prob_up < 0.55:
+            if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in (prob_up, p50, entry)) or not 0 <= prob_up <= 1 or entry <= 0 or p50 <= 0:
+                recommendation = "WAIT_FOR_LTF_MSS"
+                reasoning.append("Kronos forecast contains invalid probabilities or prices.")
+            elif prob_up < 0.55:
                 recommendation = "WAIT_FOR_LTF_MSS"
                 reasoning.append("Kronos prob_up %.1f%% < 55%% threshold; "
                                  "confluence not met (Monte Carlo)." % (prob_up * 100))
@@ -259,27 +253,23 @@ def decide(state, kronos_probs=None, self_test=None, current_price=None,
     if kronos_probs and recommendation in ("BUY_LIMIT", "SELL_LIMIT") and market == "equity":
         win_p = kronos_probs.get("win_prob_tp1", 0)
         hunt_p = kronos_probs.get("stop_hunt_prob", 0)
-        if win_p < 0.40:
+        if not all(isinstance(v, (int, float)) and math.isfinite(v) and 0 <= v <= 1 for v in (win_p, hunt_p)):
+            recommendation = "WAIT_FOR_LTF_MSS"
+            reasoning.append("Kronos probabilities are invalid.")
+        elif win_p < 0.40:
             recommendation = "WAIT_FOR_LTF_MSS"
             reasoning.append("Kronos win_prob_tp1 only %.1f%%; below the 40%% "
                              "threshold (Monte Carlo)." % (win_p * 100))
         elif hunt_p > 0.50:
-            reasoning.append("Kronos stop_hunt_prob %.1f%%: expect a wick sweep "
-                             "before the move (Ch 6 stop-hunt validation)." % (hunt_p * 100))
+            reasoning.append("%.1f%% of sampled paths breached the hard stop and "
+                             "recovered by the candle close; recovery does not cancel "
+                             "a stopped-out trade." % (hunt_p * 100))
         else:
             reasoning.append("Kronos confirms: win_prob_tp1 %.1f%%, "
                              "stop_hunt_prob %.1f%%." % (win_p * 100, hunt_p * 100))
 
-    # Self-test calibration
-    if self_test and self_test.get("available") and self_test.get("closed", 0) >= 5:
-        wr = self_test.get("win_rate", 0)
-        if wr < 0.30 and recommendation in ("BUY_LIMIT", "SELL_LIMIT"):
-            reasoning.append("Self-test win rate for this setup is only %.1f%% "
-                             "over %d trades; proceed with caution." % (
-                                 wr * 100, self_test["closed"]))
-        elif wr >= 0.50:
-            reasoning.append("Self-test win rate %.1f%% over %d trades "
-                             "supports this setup." % (wr * 100, self_test["closed"]))
+    # Related five-minute signal-close observations are displayed separately.
+    # They do not validate this caller's timeframe or OTE entry policy.
 
     return {"recommendation": recommendation, "reasoning": reasoning,
             "chapter": "Ch 6/7/10/11 synthesis"}
@@ -295,20 +285,21 @@ def check_btc_macro_regime():
         htf = fetch_crypto_ohlcv("BTC-INR", "1h", 200)
         ltf = fetch_crypto_ohlcv("BTC-INR", "15m", 200)
         if not HAS_SMC or len(htf) < 20 or len(ltf) < 20:
-            return {"bearish": False, "btc_1h_trend": "?", "btc_15m_trend": "?"}
-        closed_htf = get_closed_candles(htf)
-        closed_ltf = get_closed_candles(ltf)
+            return {"available": False, "known": False, "bearish": None, "btc_1h_trend": "?", "btc_15m_trend": "?"}
+        closed_htf = get_closed_candles(htf, interval="1h")
+        closed_ltf = get_closed_candles(ltf, interval="15m")
         if HAS_SMC:
             h_state = smc.analyze(closed_htf, market="crypto")
             l_state = smc.analyze(closed_ltf, market="crypto")
             h_trend = h_state["structure"]["trend"]
             l_trend = l_state["structure"]["trend"]
             bearish = (h_trend == "down" and l_trend == "down")
-            return {"bearish": bearish, "btc_1h_trend": h_trend,
-                    "btc_15m_trend": l_trend}
+            known = h_trend in ("up", "down") and l_trend in ("up", "down")
+            return {"available": known, "known": known, "bearish": bearish if known else None,
+                    "btc_1h_trend": h_trend, "btc_15m_trend": l_trend}
     except Exception:
         pass
-    return {"bearish": False, "btc_1h_trend": "?", "btc_15m_trend": "?"}
+    return {"available": False, "known": False, "bearish": None, "btc_1h_trend": "?", "btc_15m_trend": "?"}
 
 
 def inspect(symbol, budget=None, use_kronos=True, interval="5m", market="equity"):
@@ -316,31 +307,40 @@ def inspect(symbol, budget=None, use_kronos=True, interval="5m", market="equity"
     market == 'equity': the existing NSE pipeline.
     market == 'crypto': skips equity-only skills, applies BTC gate and
     Kronos+SMC confluence."""
+    if budget is not None and (not math.isfinite(budget) or budget <= 0):
+        raise BrainError("budget must be positive and finite")
+    if market not in ("equity", "crypto"):
+        raise BrainError("market must be equity or crypto")
     symbol = symbol.upper().replace(".NS", "")
     if market == "crypto":
         symbol = symbol.upper()
     result = {"symbol": symbol,
               "market": market,
-              "timestamp": _dt.datetime.now().replace(microsecond=0).isoformat()}
+              "timestamp": _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=5, minutes=30))).replace(microsecond=0).isoformat()}
 
     # 1. Fetch candles
     try:
         if market == "crypto":
             from trader_india_utils import fetch_crypto_ohlcv, get_closed_candles
             raw_candles = fetch_crypto_ohlcv(symbol, interval, 500)
-            closed_candles = get_closed_candles(raw_candles)
-            candles = closed_candles if len(closed_candles) >= 10 else raw_candles
+            closed_candles = get_closed_candles(raw_candles, interval=interval)
+            candles = closed_candles
         else:
             candles = fetch_candles(symbol, interval=interval)
     except Exception as exc:
         raise BrainError("could not fetch data for %s: %s" % (symbol, exc))
     result["candle_count"] = len(candles)
     result["last_price"] = candles[-1]["close"] if candles else None
+    result["data_timestamp"] = str(candles[-1].get("timestamp")) if candles else None
+    result["timeframe"] = interval
 
     # 2. SMC Playbook analysis (trader-smc)
     smc_state = None
     if HAS_SMC and len(candles) >= 10:
-        smc_state = smc.analyze(candles, market=market)
+        try:
+            smc_state = smc.analyze(candles, market=market)
+        except smc.SMCEngineError as exc:
+            raise BrainError("Invalid analysis data: %s" % exc) from exc
         result["structure"] = {
             "trend": smc_state["structure"]["trend"],
             "idm_active": smc_state["structure"]["idm_active"],
@@ -359,21 +359,20 @@ def inspect(symbol, budget=None, use_kronos=True, interval="5m", market="equity"
     if use_kronos and HAS_KRONOS and smc_state:
         dr = smc_state.get("dealing_range") or {}
         if dr and candles:
-            entry = candles[-1]["close"]
-            trend = smc_state["structure"]["trend"]
-            if trend == "up":
-                sl, tp1, tp2 = dr["low"], dr["equilibrium"], dr["high"]
-                direction = "buy"
-            else:
-                sl, tp1, tp2 = dr["high"], dr["equilibrium"], dr["low"]
-                direction = "sell"
             try:
+                entry, sl, tp1, tp2 = _execution_levels(smc_state, candles[-1]["close"])
+                direction = "buy" if smc_state["structure"]["trend"] == "up" else "sell"
+                compute_rr(entry, sl, tp1, tp2, direction, market=market)
                 pred = kronos.KronosExtendedPredictor()
-                fc = pred.forecast_with_levels(
-                    _to_df(candles), candles[-1]["timestamp"],
-                    entry, tp1, tp2, sl, direction,
-                    pred_len=24, num_samples=30)
-                kronos_probs = fc.get("probabilities")
+                minutes = interval_seconds(interval) // 60
+                if market == "crypto":
+                    kronos_probs = pred.forecast_cached(_to_df(candles), candles[-1]["timestamp"],
+                        symbol=symbol, timeframe=interval, freq_minutes=minutes, market=market)
+                else:
+                    fc = pred.forecast_with_levels(
+                        _to_df(candles), candles[-1]["timestamp"], entry, tp1, tp2, sl,
+                        direction, pred_len=24, num_samples=30, freq_minutes=minutes, market=market)
+                    kronos_probs = fc.get("probabilities")
                 result["kronos"] = kronos_probs
                 result["kronos_direction"] = direction
             except Exception as exc:
@@ -381,11 +380,8 @@ def inspect(symbol, budget=None, use_kronos=True, interval="5m", market="equity"
 
     # 4. Institutional footprint (skip equity-only skills in crypto mode)
     if market == "crypto":
-        result["institutional"] = {"symbol": symbol, "sources": [
-            "trader-smc (active)", "trader-kronos (active)",
-            "trader-copycat (SKIPPED: equity-only)",
-            "trader-pelosi (SKIPPED: equity-only)",
-            "trader-news (SKIPPED: equity-only)"]}
+        result["institutional"] = {"symbol": symbol, "available": False, "sources": [],
+            "reason": "Indian equity disclosure feeds do not cover crypto."}
         btc_regime = check_btc_macro_regime()
         result["btc_regime"] = btc_regime
     else:
@@ -393,7 +389,8 @@ def inspect(symbol, budget=None, use_kronos=True, interval="5m", market="equity"
         btc_regime = None
 
     # 5. Self-test track record (trader-orchestrator)
-    result["self_test"] = get_self_test_record(symbol)
+    models = smc_state.get("entry_models", []) if smc_state else []
+    result["self_test"] = get_self_test_record(symbol, model=models[0]["model"] if models else None)
 
     # 6. The decision
     decision = decide(smc_state, kronos_probs, result.get("self_test"),
@@ -403,34 +400,27 @@ def inspect(symbol, budget=None, use_kronos=True, interval="5m", market="equity"
 
     # 7. Execution blueprint (exact prices)
     if smc_state and decision["recommendation"] in ("BUY_LIMIT", "SELL_LIMIT"):
-        dr = smc_state.get("dealing_range") or {}
         trend = smc_state["structure"]["trend"]
         entry = candles[-1]["close"]
-        if trend == "up":
-            sl, tp1, tp2 = dr["low"], dr["equilibrium"], dr["high"]
-        else:
-            sl, tp1, tp2 = dr["high"], dr["equilibrium"], dr["low"]
+        best_entry, sl, tp1, tp2 = _execution_levels(smc_state, entry)
+        entry_refinement = "OTE 0.705" if best_entry != entry else "latest close"
 
-        # OTE refinement (Ch 10)
-        ote = dr.get("ote", {})
-        best_entry = entry
-        entry_refinement = "market"
-        if trend == "up" and 0.618 in ote:
-            if entry > ote[0.705]:
-                best_entry = ote[0.705]
-                entry_refinement = "OTE 0.705"
-        elif trend == "down" and 0.618 in ote:
-            if entry < ote[0.705]:
-                best_entry = ote[0.705]
-                entry_refinement = "OTE 0.705"
+        try:
+            rr = compute_rr(best_entry, sl, tp1, tp2, trend, market=market)
+        except BrainError as exc:
+            result["decision"] = {"recommendation": "AVOID", "reasoning": [str(exc)]}
+            return result
 
-        rr = compute_rr(best_entry, sl, tp1, tp2, trend)
+        if rr["rr_tp1"] <= 0 or rr["rr_tp2"] <= 0:
+            result["decision"] = {"recommendation": "AVOID", "reasoning": [
+                "Estimated transaction costs consume the target reward; no executable proposal is justified."]}
+            result["candidate_rr"] = rr
+            return result
 
         # Integer share sizing (trader-budget logic)
         qty = 0
-        if budget:
-            qty = int(budget / max(best_entry, 0.01))
-            risk_total = qty * rr["risk_inr"]
+        if budget and market == "equity":
+            qty = int(budget / (best_entry + rr["estimated_friction_inr"]))
 
         result["execution"] = {
             "action": decision["recommendation"],
@@ -440,7 +430,7 @@ def inspect(symbol, budget=None, use_kronos=True, interval="5m", market="equity"
             "tp1": round(tp1, 2),
             "tp2": round(tp2, 2),
             "rr": rr,
-            "quantity": qty if budget else None,
+            "quantity": qty if budget and market == "equity" else None,
             "budget": budget,
         }
 
@@ -453,6 +443,9 @@ def inspect(symbol, budget=None, use_kronos=True, interval="5m", market="equity"
 
         # Broker payload (ready for /trader-broker)
         side = "buy" if trend == "up" else "sell"
+        if market != "equity" or to_yf_ticker(symbol).startswith(("^", "%5E")) or qty <= 0 or side == "sell":
+            result["execution"]["order_status"] = "analysis only; requires instrument, holdings, budget and risk validation"
+            return result
         result["broker_payload"] = {
             "symbol": symbol, "exchange": "NSE",
             "side": side, "qty": str(qty) if qty else "0",
@@ -480,6 +473,7 @@ def render_inspect(result):
     lines.append("=" * 60)
     lines.append("UNIFIED INTELLIGENCE PACKET: %s" % result["symbol"])
     lines.append("Timestamp: %s" % result["timestamp"])
+    lines.append("Data: %s | interval %s" % (result.get("data_timestamp", "unknown"), result.get("timeframe", "unknown")))
     lines.append("Last price: %s" % inr(result["last_price"]) if result.get("last_price") else "n/a")
     lines.append("=" * 60)
 
@@ -513,12 +507,17 @@ def render_inspect(result):
         for k, v in sorted(result["kronos"].items()):
             lines.append("  %s: %s" % (k, v))
 
+    if result.get("kronos_error"):
+        lines.append("\nKronos unavailable: %s" % result["kronos_error"])
+    if result.get("institutional", {}).get("reason"):
+        lines.append("\nInstitutional coverage: %s" % result["institutional"]["reason"])
     if result.get("self_test"):
         st = result["self_test"]
-        lines.append("\n--- SELF-TEST RECORD ---")
+        lines.append("\n--- RELATED FIVE-MINUTE PAPER HISTORY ---")
         if st.get("available"):
             lines.append("  Trades: %d | Closed: %d | Win rate: %.1f%%" % (
                 st["trades"], st["closed"], st["win_rate"] * 100))
+            lines.append("  Signal-close entries; this history does not validate the current OTE proposal.")
         else:
             lines.append("  No self-test data yet (run /trader-orchestrator).")
 
@@ -588,7 +587,7 @@ def main(argv=None):
         if not HAS_TESTER:
             print("brain: trader-orchestrator not available", file=sys.stderr)
             return 2
-        print(tester.render_summary())
+        print(tester.render_summary(symbol=args.symbol))
         return 0
 
     return 0

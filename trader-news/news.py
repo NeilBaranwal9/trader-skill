@@ -16,7 +16,7 @@ Sources, one request each per ticker:
   - NSE corporate announcements (SEBI Regulation 30 of the LODR
     Regulations): results, dividends, buybacks, board changes, credit
     ratings, SAST, legal - the things a listed company must tell the
-    exchange the same day:
+    exchange within the applicable event-specific deadline:
     https://www.nseindia.com/api/corporate-announcements?index=equities&symbol=<SYMBOL>
   - Two market-wide feeds, once per check, items tagged if they mention
     your tickers or company names: Economic Times Markets
@@ -38,11 +38,13 @@ import email.utils
 import gzip
 import hashlib
 import json
+import math
 import os
 import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
@@ -50,7 +52,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from trader_india_utils import IndiaError, NSEClient, parse_date
+from trader_india_utils import IndiaError, NSEClient, parse_date, nse_symbol, atomic_write_json
 
 GOOGLE_NEWS = ("https://news.google.com/rss/search?q=%s+NSE+stock&hl=en-IN&gl=IN&ceid=IN:en")
 ANNOUNCEMENTS = "https://www.nseindia.com/api/corporate-announcements?index=equities&symbol=%s"
@@ -59,6 +61,7 @@ MONEYCONTROL = "https://www.moneycontrol.com/rss/marketreports.xml"
 BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
 KEEP_DAYS = 30
+IST = _dt.timezone(_dt.timedelta(hours=5, minutes=30))
 
 IMPORTANT_CATEGORIES = ("financial result", "insider trading / sast", "credit rating",
                         "acquisition", "merger/amalgamation", "delisting", "buy-back",
@@ -101,12 +104,12 @@ def watch_from_files(portfolio="trader/portfolio.json", targets="trader/targets.
     pf = load_json(portfolio) or {}
     for p in pf.get("positions", []):
         if p.get("ticker"):
-            out[str(p["ticker"]).upper()] = p.get("name")
+            out[nse_symbol(p["ticker"])] = p.get("name")
     if not out:
         tg = load_json(targets) or {}
         for w in tg.get("weights", []):
             if w.get("ticker"):
-                out[str(w["ticker"]).upper()] = w.get("name")
+                out[nse_symbol(w["ticker"])] = w.get("name")
     return out
 
 
@@ -188,7 +191,7 @@ def parse_rss(data, ticker, source):
         title = _text(it, "title")
         link = _text(it, "link")
         guid = _text(it, "guid") or link
-        out.append({"id": "rss:" + (guid or title)[:120], "source": source,
+        out.append({"id": "rss:" + (guid or title), "source": source,
                     "kind": "headline", "ticker": str(ticker).upper(),
                     "title": title, "summary": _text(it, "description"),
                     "link": link, "time": parse_time(_text(it, "pubDate"))})
@@ -199,7 +202,32 @@ def announcement_row(d, ticker):
     """One SEBI Regulation 30 announcement from NSE's feed."""
     if not isinstance(d, dict):
         return None
-    when = parse_date(d.get("bd") or d.get("dt") or d.get("date"))
+    raw_when = str(d.get("an_dt") or d.get("broadcastDateTime") or d.get("bd")
+                   or d.get("dt") or d.get("date") or "").strip()
+    when, precision = None, "unknown"
+    if ":" in raw_when:
+        for fmt in ("%d-%b-%Y %H:%M:%S", "%d-%b-%Y %H:%M", "%d-%m-%Y %H:%M:%S"):
+            try:
+                when = _dt.datetime.strptime(raw_when, fmt).replace(tzinfo=IST)
+                break
+            except ValueError:
+                continue
+        if when is None:
+            try:
+                when = _dt.datetime.fromisoformat(raw_when.replace("Z", "+00:00"))
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=IST)
+            except ValueError:
+                pass
+        if when is not None:
+            precision = "second"
+    else:
+        date = parse_date(raw_when)
+        if date is not None:
+            when = _dt.datetime.combine(date, _dt.time(), tzinfo=IST)
+            precision = "day"
+    if when is not None:
+        when = when.astimezone(_dt.timezone.utc)
     subject = str(d.get("newseSubject") or d.get("subject") or d.get("subCatg")
                   or d.get("category") or "").strip()
     description = str(d.get("attchmntText") or d.get("description") or d.get("text")
@@ -209,10 +237,10 @@ def announcement_row(d, ticker):
     if not title:
         return None
     return {"id": "ann:%s|%s" % (ticker, (d.get("id") or d.get("seq")
-                                          or title + "|" + str(when))),
+                                          or url or title + "|" + description + "|" + str(when))),
             "source": "NSE announcements", "kind": "announcement",
             "ticker": str(ticker).upper(), "title": title, "summary": description,
-            "link": url, "time": when, "category": subject,
+            "link": url, "time": when, "time_precision": precision, "category": subject,
             "important": any(c in subject.lower() for c in IMPORTANT_CATEGORIES)}
 
 
@@ -220,11 +248,6 @@ def parse_announcements(data, ticker):
     if isinstance(data, dict):
         data = data.get("data") or data.get("announcements") or []
     rows = [r for r in (announcement_row(d, ticker) for d in data or []) if r]
-    for r in rows:
-        if isinstance(r["time"], _dt.date):
-            r["time"] = _dt.datetime(r["time"].year, r["time"].month, r["time"].day, 12,
-                                     tzinfo=_dt.timezone(_dt.timedelta(hours=5, minutes=30))) \
-                .astimezone(_dt.timezone.utc)
     return rows
 
 
@@ -262,15 +285,19 @@ def dedupe(items):
     """One item per story: same id, or same link, or same title the same day."""
     seen, out = {}, []
     for it in items:
-        keys = [it["id"], it["link"],
-                "%s|%s" % (re.sub(r"\W+", " ", it["title"].lower()).strip(),
-                           it["time"].date() if it["time"] else "")]
+        keys = [it["id"], it["link"]]
+        if it.get("kind") != "announcement":
+            keys.append("%s|%s" % (re.sub(r"\W+", " ", it["title"].lower()).strip(),
+                                   it["time"].date() if it["time"] else ""))
         hit = next((seen[k] for k in keys if k and k in seen), None)
         if hit is not None:
             for t in it.get("touches", []):
                 if t not in hit["touches"]:
                     hit["touches"].append(t)
             hit["touches"].sort()
+            for key in keys:
+                if key:
+                    seen[key] = hit
             continue
         for k in keys:
             if k:
@@ -290,14 +317,14 @@ def collect(fetcher, nse, watch, announcements=True, errors=None):
     items = []
     for t in sorted(watch):
         try:
-            items += parse_rss(fetcher.get(GOOGLE_NEWS % t, "google-%s.xml" % t), t,
+            items += parse_rss(fetcher.get(GOOGLE_NEWS % urllib.parse.quote(t, safe=""), "google-%s.xml" % t), t,
                               "Google News India")
         except NewsError as exc:
             errors.append("headlines for %s: %s" % (t, exc))
     if announcements:
         for t in sorted(watch):
             try:
-                data = nse.get_json(ANNOUNCEMENTS % t, name="announcements-%s.json" % t)
+                data = nse.get_json(ANNOUNCEMENTS % urllib.parse.quote(t, safe=""), name="announcements-%s.json" % t)
                 items += parse_announcements(data, t)
             except (NewsError, IndiaError) as exc:
                 errors.append("announcements for %s: %s" % (t, exc))
@@ -316,8 +343,14 @@ def select(items, state, now, hours=48, show_all=False):
     cutoff = now - _dt.timedelta(hours=hours)
     out = []
     for it in items:
-        if it["time"] is not None and it["time"] < cutoff:
-            continue
+        if it["time"] is not None:
+            if it.get("time_precision") == "day":
+                if it["time"].astimezone(IST).date() < cutoff.astimezone(IST).date():
+                    continue
+            elif it["time"] < cutoff:
+                continue
+            if it["time"] > now:
+                continue
         fp = fingerprint(it)
         it["new"] = fp not in seen
         if it["new"] or show_all:
@@ -342,6 +375,8 @@ def render(items, errors, now):
         out.append("Nothing new.")
     for it in items:
         when = it["time"].strftime("%Y-%m-%d %H:%M UTC") if it["time"] else "time unknown"
+        if it["time"] and it.get("time_precision") == "day":
+            when = it["time"].astimezone(IST).strftime("%Y-%m-%d") + " (time unknown)"
         mark = "!" if it.get("important") else " "
         who = ",".join(it["touches"]) or it["ticker"] or "markets"
         out.append("%s %s  %-24s %-18s %s" % (mark, when, who, it["source"], it["title"]))
@@ -368,7 +403,7 @@ def _json_ready(items):
     return out
 
 
-def main(argv=None):
+def _run(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--tickers", nargs="*", help="NSE symbols; default: "
                    "trader/portfolio.json, else trader/targets.json")
@@ -385,7 +420,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     if args.tickers:
-        watch = {t.upper(): None for t in args.tickers}
+        watch = {nse_symbol(t): None for t in args.tickers}
         known = watch_from_files(args.portfolio, args.targets)
         watch.update({t: known[t] for t in watch if known.get(t)})
     else:
@@ -396,6 +431,8 @@ def main(argv=None):
               file=sys.stderr)
         return 2
     now = parse_time(args.now) if args.now else _dt.datetime.now(_dt.timezone.utc)
+    if now is None or not math.isfinite(args.hours) or args.hours <= 0:
+        raise NewsError("--now must be an ISO timestamp and --hours must be finite and positive")
     state = load_json(args.state) or {}
     errors = []
     fetcher = Fetcher(offline=args.offline)
@@ -410,14 +447,17 @@ def main(argv=None):
     else:
         sys.stdout.write(render(shown, errors, now))
     if not args.dry_run:
-        remember(items, state, now)
-        folder = os.path.dirname(args.state)
-        if folder:
-            os.makedirs(folder, exist_ok=True)
-        with open(args.state, "w", encoding="utf-8") as fh:
-            json.dump(state, fh, indent=2)
-            fh.write("\n")
+        remember(shown, state, now)
+        atomic_write_json(args.state, state)
     return 0 if any(i["new"] for i in shown) else 1
+
+
+def main(argv=None):
+    try:
+        return _run(argv)
+    except (NewsError, IndiaError, OSError, ValueError) as exc:
+        print("news: %s" % exc, file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

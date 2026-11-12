@@ -139,7 +139,8 @@ class Harvest(unittest.TestCase):
         self.assertNotIn("ICICIBANK", [c["ticker"] for c in cands])
 
     def test_only_net_positive_candidates_become_orders(self):
-        c = lots.harvest(pf(), prices(), TODAY, min_loss=0)
+        c = lots.harvest(pf(), prices(), TODAY, min_loss=0,
+                         realized={"short": 100000, "long": 300000})
         orders = lots.harvest_orders(c)
         self.assertEqual([o["symbol"] for o in orders], ["HDFCBANK", "INFY"])
         for o in orders:
@@ -232,6 +233,10 @@ class Cli(unittest.TestCase):
 
     def test_harvest_write_and_then_fy(self):
         out = os.path.join(self.d, "orders.json")
+        # Harvesting needs known taxable gains to offset, not just a loss lot.
+        with open(self.state, "w", encoding="utf-8") as fh:
+            json.dump({"realized": [{"date": "2026-09-01", "short": 100000,
+                                     "long": 300000}]}, fh)
         code, text, _ = run(["harvest", "--min-loss", "500", "--write", out]
                             + self.common())
         self.assertEqual(code, 0)

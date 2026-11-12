@@ -1,10 +1,13 @@
 # PLAYBOOK REFERENCE: The 11-Chapter Trading Master Playbook
 
-This is the companion manual to `playbook_rules_spec.json`. Every rule below
-carries its chapter citation. The deterministic engine (`smc_engine.py`), the
-TradingView script (`SMC_Kronos_Master.pine`), the self-tester
-(`live_self_tester.py`) and the decision brain (`brain_cli.py`) implement
-these rules with zero approximation.
+This is the companion source interpretation for `playbook_rules_spec.json`.
+Chapter citations identify the course material, not implementation coverage or
+statistically validated trading claims. The Python engine implements selected
+heuristics; the TradingView file is a smaller structure/FVG research overlay.
+Neither is a complete mechanical reproduction of the course. Any probabilities,
+profit examples, or institutional-intent explanations below are source claims,
+not measured outcomes of this software. See the repository audit notes for
+implementation limitations and the automated checks for verified behavior.
 
 Source: the complete 11-lecture SMC/ICT course by Guardeer, reconstructed from
 the saved chapter files. All 11 chapters were read in full; nothing here is

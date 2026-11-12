@@ -4,11 +4,11 @@
 The equivalent public record in India is what SEBI's Prohibition of Insider
 Trading Regulations require at Regulation 7(2): every promoter, promoter
 group member, designated person, director and KMP of a listed company
-discloses to the exchange, within two trading days, every acquisition or
+discloses through the company/exchange reporting process an acquisition or
 disposal of shares (and of derivatives) above the threshold. NSE publishes
 those disclosures on its insider-trading feed, and this tool reads them
-the day they post. SAST Regulation 29(1) filings (creeping acquisition
-over the promoter threshold) sit alongside.
+when the feed makes them available. SAST Regulation 29 acquisition/disposal
+disclosures sit alongside and are not restricted to promoters.
 
     python3 ptr.py index                              # recent PIT disclosures
     python3 ptr.py index --symbol RELIANCE
@@ -26,9 +26,9 @@ Where the data comes from (NSE, free, no key; the session warms itself):
   SAST  /api/corporate-sast-reg29?index=equities
 
 What a PIT disclosure is, and is not:
-  - It is PUBLIC. Promoter and insider trades are reported to the exchange,
-    by law, within two trading days. Reading them quickly is not inside
-    information; there is none here.
+  - It is public. Insider-to-company reporting and subsequent company-to-
+    exchange reporting have separate deadlines. The feed date is not
+    necessarily the transaction date or a measure of reporting latency.
   - It shows one disclosed transaction: qty, value, date and mode. It does
     not show a portfolio, other accounts of the person, or any reason.
   - Off-market transfers, ESOPs, gifts and pledges are disclosed too; this
@@ -52,7 +52,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 from trader_india_utils import (IndiaError, NSEClient, clean_number, inr_crore,
-                                parse_date, to_dmy)
+                                parse_date, to_dmy, atomic_write_json)
 
 PIT = "/api/corporates-pit?index=equities&from_date=%s&to_date=%s"
 SAST = "/api/corporate-sast-reg29?index=equities"
@@ -63,7 +63,7 @@ MARKET_DAYS_LATE = 2
 
 def side_of(mode):
     up = str(mode or "").upper()
-    if "SALE" in up or "SELL" in up or "DISPOSAL" in up or "GIFT" in up:
+    if "SALE" in up or "SELL" in up or "DISPOSAL" in up:
         return "sell"
     if ("PURCHASE" in up or "ACQ" in up or "ALLOTMENT" in up or "ESOP" in up
             or "BONUS" in up or "RIGHTS" in up):
@@ -85,12 +85,14 @@ def pit_row(d):
     value = clean_number(d.get("secVal") or d.get("value"))
     mode = str(d.get("exchangeMode") or d.get("mode") or d.get("transactionMode")
                or d.get("type") or "").strip()
-    if not symbol or date is None or shares is None:
+    if not symbol or date is None or shares is None or shares <= 0:
         return None
     category = str(d.get("personCategory") or d.get("personcategory") or d.get("category")
                    or "").strip()
     person = str(d.get("personName") or d.get("person") or d.get("acqFrom") or "").strip()
     price = clean_number(d.get("price"))
+    if (price is not None and price <= 0) or (value is not None and value < 0):
+        return None
     if price is None and value is not None and shares:
         price = value / shares
     if value is None and price is not None:
@@ -105,7 +107,7 @@ def pit_row(d):
         "person_category": category,
         "person": person,
         "mode": mode,
-        "side": side_of(mode),
+        "side": side_of(d.get("acqMode") or d.get("transactionType") or mode),
         "market_deal": is_market_deal(mode),
         "shares": shares,
         "price": price,
@@ -119,6 +121,7 @@ def parse_pit(data):
     if isinstance(data, dict):
         data = data.get("data") or data.get("corpPITData") or []
     rows = [r for r in (pit_row(d) for d in data or []) if r]
+    rows = list({r["id"]: r for r in rows}.values())
     rows.sort(key=lambda r: (r["date"], r["symbol"]), reverse=True)
     return rows
 
@@ -187,8 +190,9 @@ def select(rows, symbols=(), categories=(), market_only=True, all_modes=False,
 
 def load_pit(start, end, offline=None):
     nse = NSEClient(offline=offline)
-    return parse_pit(nse.get_json(PIT % (to_dmy(start), to_dmy(end)),
+    rows = parse_pit(nse.get_json(PIT % (to_dmy(start), to_dmy(end)),
                                   name="corporates-pit.json"))
+    return [r for r in rows if start.isoformat() <= r["date"] <= end.isoformat()]
 
 
 def load_sast(offline=None):
@@ -206,12 +210,7 @@ def load_state(path):
 
 
 def save_state(path, state):
-    folder = os.path.dirname(path)
-    if folder:
-        os.makedirs(folder, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(state, fh, indent=2)
-        fh.write("\n")
+    atomic_write_json(path, state)
 
 
 def new_since(rows, state, today, first_days=45):
@@ -220,8 +219,8 @@ def new_since(rows, state, today, first_days=45):
     seen = set(state.get("seen", []))
     if state.get("last_check") is None:
         cutoff = (today - _dt.timedelta(days=first_days)).isoformat()
-        return [r for r in rows if r["date"] >= cutoff]
-    return [r for r in rows if r["id"] not in seen]
+        return [r for r in rows if cutoff <= r["date"] <= today.isoformat() and r["id"] not in seen]
+    return [r for r in rows if r["id"] not in seen and r["date"] <= today.isoformat()]
 
 
 # ---------------------------------------------------------------- output
@@ -264,8 +263,8 @@ def render_index(rows, watch=()):
             r["person_category"][:14], (r["mode"] or "-")[:22],
             "{:,}".format(int(round(r["shares"]))) if r["shares"] else "-",
             inr_crore(r["value_inr"]) if r["value_inr"] is not None else "-", flag))
-    out.append("Public disclosures under SEBI PIT Regulation 7(2), filed within two "
-               "trading days of the trade. Not inside information.")
+    out.append("Public disclosures under SEBI PIT Regulation 7(2). Reporting and "
+               "publication can lag transactions; verify dates in the filing.")
     return "\n".join(out) + "\n"
 
 
@@ -277,8 +276,8 @@ def render_new(rows, watch=()):
             if r["symbol"] in watch else ""))
     if not out:
         out.append("Nothing new since the last check.")
-    out.append("Public disclosures under SEBI PIT Regulation 7(2), filed within two "
-               "trading days of the trade. Not inside information.")
+    out.append("Public disclosures under SEBI PIT Regulation 7(2). Reporting and "
+               "publication can lag transactions; verify dates in the filing.")
     return "\n".join(out) + "\n"
 
 
@@ -293,8 +292,8 @@ def render_sast(rows):
             "{:,}".format(int(round(r["shares"]))) if r["shares"] else "-",
             inr_crore(r["value_inr"]) if r["value_inr"] is not None else "-",
             r["note"]))
-    out.append("SAST Regulation 29: acquisitions and encumbrances past the promoter "
-               "thresholds. Public filings, not inside information.")
+    out.append("SAST Regulation 29: substantial acquisition/disposal disclosures. "
+               "Public filings; not restricted to promoters.")
     return "\n".join(out) + "\n"
 
 
@@ -353,10 +352,17 @@ def _parser():
 
 
 def _window(args):
+    for field in ("to", "days_from", "since", "today"):
+        if getattr(args, field, None) and parse_date(getattr(args, field)) is None:
+            raise IndiaError("invalid date for %s" % field)
+    if getattr(args, "days", 90) < 0:
+        raise IndiaError("days must be nonnegative")
     end = parse_date(getattr(args, "to", None)) or _dt.date.today()
     start = parse_date(getattr(args, "days_from", None))
     if start is None:
         start = end - _dt.timedelta(days=getattr(args, "days", 90))
+    if start > end:
+        raise IndiaError("window start must not follow its end")
     return start, end
 
 
@@ -376,7 +382,7 @@ def main(argv=None):
         return 2
     try:
         return _run(args)
-    except (IndiaError, OSError) as exc:
+    except (IndiaError, OSError, ValueError) as exc:
         print("ptr: %s" % exc, file=sys.stderr)
         return 2
 
@@ -397,7 +403,9 @@ def _run(args):
     offline = getattr(args, "offline", None)
 
     if args.cmd == "sast":
-        rows = load_sast(offline=offline)[:args.limit]
+        start, end = _window(args)
+        rows = [r for r in load_sast(offline=offline)
+                if start.isoformat() <= r["date"] <= end.isoformat()][:args.limit]
         if args.json:
             print(json.dumps(rows, indent=2))
         else:

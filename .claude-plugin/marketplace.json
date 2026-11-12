@@ -3,16 +3,14 @@
   "name": "trader-skill",
   "description": "The Trader skill pack for the Indian equity market (NSE/BSE, SEBI)",
   "owner": {
-    "name": "Jake Schincariol",
-    "url": "https://opusjake.ai"
+    "name": "Neil Baranwal"
   },
   "plugins": [
     {
       "name": "trader-skill",
-      "description": "Eleven Claude skills for India: copy a superstar's NSE bulk and block deal accumulation, watch SEBI PIT promoter disclosures and Regulation 30 announcements, read NSE quarterly results, size trades to your budget in whole shares, check risk, place approved orders through Zerodha Kite, DhanHQ or Angel One, harvest tax losses under Section 111A and 112A, price alerts on the IST clock and rebalancing.",
+      "description": "15 skills for India: market research, portfolio sizing, risk checks, broker tickets, and experimental SMC/Kronos analysis.",
       "source": "./",
-      "category": "productivity",
-      "homepage": "https://github.com/Jakeschincariol/trader-skill"
+      "category": "productivity"
     }
   ]
 }

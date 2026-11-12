@@ -92,13 +92,13 @@ class IndianRules(unittest.TestCase):
                       "notional": "50000", "type": "market", "time_in_force": "day"})
         self.assertIn("whole equity shares only", " ".join(r["reasons"]))
 
-    def test_mis_needs_allow_intraday_and_nrml_needs_allow_fno(self):
+    def test_mis_needs_allow_intraday_and_nrml_requires_an_actual_derivatives_route(self):
         mis = dict(buy("TCS", 2), product="MIS")
         self.assertIn("MIS is intraday leverage", " ".join(self.one(mis)["reasons"]))
         self.assertEqual(self.one(mis, allow_intraday=True)["verdict"], "PASS")
         nrml = dict(buy("TCS", 2), product="NRML")
         self.assertIn("NRML is a derivatives product", " ".join(self.one(nrml)["reasons"]))
-        self.assertEqual(self.one(nrml, allow_fno=True)["verdict"], "PASS")
+        self.assertEqual(self.one(nrml, allow_fno=True)["verdict"], "BLOCK")
         self.assertIn("unknown product", " ".join(self.one(dict(buy("TCS", 2),
                                                                 product="XYZ"))["reasons"]))
 

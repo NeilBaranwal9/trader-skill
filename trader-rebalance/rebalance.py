@@ -44,7 +44,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from trader_india_utils import indian_commas
+from trader_india_utils import indian_commas, nse_symbol, atomic_write_json
 
 DEFAULTS = {"currency": "INR", "exchange": "NSE", "cash_buffer_pct": 10,
             "max_position_pct": 25, "max_order_inr": 200000, "min_order_inr": 500,
@@ -54,6 +54,16 @@ EPS = 1e-9
 
 class RebalanceError(Exception):
     pass
+
+
+def _number(value, name):
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise RebalanceError("%s must be a finite number" % name)
+    if isinstance(value, bool) or not math.isfinite(number):
+        raise RebalanceError("%s must be a finite number" % name)
+    return number
 
 
 def read_json(path, what, required=True):
@@ -86,10 +96,10 @@ def parse_targets(doc, blocked=()):
     out = {}
     if isinstance(rows, dict):
         rows = [{"ticker": k, "weight": v} for k, v in rows.items()]
-    blocked = {str(b).upper() for b in blocked or []}
+    blocked = {nse_symbol(b) for b in blocked or []}
     for r in rows or []:
-        t = str(r.get("ticker") or r.get("symbol") or "").upper().replace(".NS", "")
-        w = float(r.get("weight", 0) or 0)
+        t = nse_symbol(r.get("ticker") or r.get("symbol") or "")
+        w = _number(r.get("weight", 0), "weight for %s" % t)
         if t and w > 0 and t not in blocked:
             out[t] = out.get(t, 0.0) + w
     tot = sum(out.values())
@@ -123,13 +133,17 @@ def capped_targets(weights, sleeve, cap):
 def holdings_of(portfolio):
     out = {}
     for p in (portfolio or {}).get("positions", []):
-        t = str(p.get("ticker") or p.get("symbol") or "").upper().replace(".NS", "")
+        t = nse_symbol(p.get("ticker") or p.get("symbol") or "")
         if not t:
             continue
         n = p.get("shares", p.get("qty"))
         if n is None:
-            n = sum(float(l.get("shares", 0)) for l in p.get("lots", []))
-        out[t] = out.get(t, 0.0) + float(n)
+            n = sum(_number(l.get("shares", 0), "lot shares for %s" % t)
+                    for l in p.get("lots", []))
+        n = _number(n, "shares for %s" % t)
+        if n < 0 or not n.is_integer():
+            raise RebalanceError("%s shares must be nonnegative whole shares" % t)
+        out[t] = out.get(t, 0.0) + n
     return out
 
 
@@ -137,8 +151,20 @@ def plan(portfolio, prices, weights, cfg, band=None, sell_untracked=False):
     """Pure function: the drift table and the proposed trades."""
     c = dict(DEFAULTS)
     c.update(cfg or {})
-    band = float(c["rebalance_band_pct"] if band is None else band)
-    cash = float((portfolio or {}).get("cash", 0) or 0)
+    band = _number(c["rebalance_band_pct"] if band is None else band, "band")
+    cash = _number((portfolio or {}).get("cash", 0), "cash")
+    buf_pct = _number(c["cash_buffer_pct"], "cash_buffer_pct")
+    cap_pct = _number(c["max_position_pct"], "max_position_pct")
+    min_o = _number(c.get("min_order_inr", 0), "min_order_inr")
+    max_o = _number(c.get("max_order_inr", 0), "max_order_inr")
+    if not 0 <= band <= 100 or cash < 0 or not 0 <= buf_pct < 100 or not 0 < cap_pct <= 100:
+        raise RebalanceError("invalid band, cash, buffer or position cap")
+    if min_o < 0 or max_o < 0 or (max_o and min_o > max_o):
+        raise RebalanceError("invalid minimum/maximum order limits")
+    weights = parse_targets(weights, c.get("blocked"))
+    prices = {nse_symbol(t): _number(p, "price for %s" % t) for t, p in prices.items()}
+    if any(p <= 0 for p in prices.values()):
+        raise RebalanceError("prices must be positive")
     held = holdings_of(portfolio)
     need = sorted(set(held) | set(weights), key=lambda t: (-weights.get(t, 0.0), t))
     missing = [t for t in need if not prices.get(t)]
@@ -151,10 +177,9 @@ def plan(portfolio, prices, weights, cfg, band=None, sell_untracked=False):
     if total <= 0:
         raise RebalanceError("the account is empty: nothing to rebalance "
                             "(trader-budget sizes a first buy)")
-    buf = total * float(c["cash_buffer_pct"]) / 100.0
-    cap = total * float(c["max_position_pct"]) / 100.0
+    buf = total * buf_pct / 100.0
+    cap = total * cap_pct / 100.0
     target = capped_targets(weights, total - buf, cap)
-    min_o, max_o = float(c.get("min_order_inr") or 0), float(c.get("max_order_inr") or 0)
 
     rows, sells, buys, notes = [], [], [], []
     for t in need:
@@ -195,22 +220,18 @@ def plan(portfolio, prices, weights, cfg, band=None, sell_untracked=False):
     for s in sells:
         p = prices[s["ticker"]]
         inr = s["inr"]
-        if max_o and inr > max_o + EPS and not s["all"]:
+        if max_o and inr > max_o + EPS:
             notes.append("%s sell cut to your %s max order; run again after it fills"
                          % (s["ticker"], money(max_o)))
             inr = max_o
-        if s["all"]:
-            qty = s["qty"]
-        else:
-            qty = math.floor(inr / p + EPS)
-            qty = min(qty, held[s["ticker"]])
+        qty = min(math.floor(inr / p + EPS), held[s["ticker"]])
         if qty <= EPS or qty * p < min_o - EPS:
             notes.append("%s sell of %s is under your %s minimum order: skipped"
                          % (s["ticker"], money(qty * p), money(min_o)))
             continue
         cash_after += qty * p
         orders.append({"symbol": s["ticker"], "exchange": c.get("exchange", "NSE"),
-                       "side": "sell", "qty": fmt_qty(qty), "product": "CNC",
+                       "side": "sell", "qty": str(int(qty)), "product": "CNC",
                        "type": "market", "time_in_force": "day", "why": s["why"],
                        "_inr": round(qty * p, 2)})
 
@@ -309,21 +330,13 @@ def main(argv=None):
                   if isinstance(v, (int, float))}
         weights = parse_targets(read_json(a.targets, "targets"), cfg.get("blocked"))
         res = plan(portfolio, prices, weights, cfg, a.band, a.sell_untracked)
-        if a.write and res["orders"]:
-            d = os.path.dirname(a.write)
-            if d:
-                os.makedirs(d, exist_ok=True)
-            with open(a.write, "w", encoding="utf-8") as fh:
-                json.dump({"created_by": "trader-rebalance",
-                           "created_at": datetime.datetime.now()
-                                         .replace(microsecond=0).isoformat(),
-                           "status": "proposed", "paper": bool(cfg.get("paper", True)),
-                           "note": ("Proposals only, sells first. Nothing is placed until "
-                                    "trader-risk passes each order and you say yes to it "
-                                    "in the chat."),
-                           "prices_as_of": pdoc.get("as_of", ""),
-                           "orders": clean(res["orders"])}, fh, indent=2)
-                fh.write("\n")
+        if a.write:
+            atomic_write_json(a.write, {"created_by": "trader-rebalance",
+                "created_at": datetime.datetime.now().replace(microsecond=0).isoformat(),
+                "status": "proposed", "paper": bool(cfg.get("paper", True)),
+                "note": ("Proposals only, sells first. Nothing is placed until trader-risk "
+                         "passes each order and you say yes to it in the chat."),
+                "prices_as_of": pdoc.get("as_of", ""), "orders": clean(res["orders"])})
     except RebalanceError as e:
         print("rebalance.py: %s" % e, file=sys.stderr)
         return 1
@@ -333,7 +346,7 @@ def main(argv=None):
         print(json.dumps(out, indent=2))
     else:
         print(report(res))
-        if a.write and res["orders"]:
+        if a.write:
             print("Wrote %d proposed order(s) to %s." % (len(res["orders"]), a.write))
     return 0 if res["orders"] else 1
 

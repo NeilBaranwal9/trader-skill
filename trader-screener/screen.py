@@ -36,10 +36,18 @@ A screen is a filter, not a recommendation.
 """
 
 import argparse
+import bisect
 import csv
 import json
+import math
+import operator
 import os
 import sys
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+from trader_india_utils import atomic_write_json
 
 OPS = (">", ">=", "<", "<=", "==", "!=", "between", "in", "not in")
 
@@ -54,14 +62,15 @@ def to_number(v):
     if isinstance(v, bool) or v is None:
         return v
     if isinstance(v, (int, float)):
-        return v
+        return v if math.isfinite(v) else None
     s = str(v).strip()
     if s == "" or s.lower() in ("na", "n/a", "none", "null", "-"):
         return None
     t = s.replace(",", "").replace("$", "").replace("\u20b9", "").replace("%", "")
     t = t.replace("Rs.", "").replace("Rs ", "").strip()
     try:
-        return float(t)
+        number = float(t)
+        return number if math.isfinite(number) else None
     except ValueError:
         return s
 
@@ -71,7 +80,8 @@ def load_metrics(path):
         raise ScreenError("no such file: %s" % path)
     if path.lower().endswith(".csv"):
         with open(path, newline="", encoding="utf-8-sig") as fh:
-            rows = [{(k or "").strip(): to_number(v) for k, v in r.items()}
+            rows = [{(k or "").strip(): (v if (k or "").strip() in ("ticker", "symbol", "name")
+                                        else to_number(v)) for k, v in r.items()}
                     for r in csv.DictReader(fh)]
     else:
         with open(path, encoding="utf-8") as fh:
@@ -82,12 +92,18 @@ def load_metrics(path):
         rows = data.get("companies", data.get("rows")) if isinstance(data, dict) else data
         if not isinstance(rows, list):
             raise ScreenError("%s: expected a list of companies or {\"companies\": [...]}" % path)
-        rows = [dict(r) for r in rows]
-    out = []
+        if any(not isinstance(r, dict) for r in rows):
+            raise ScreenError("each company must be an object")
+        rows = [{k: v if k in ("ticker", "symbol", "name") else to_number(v)
+                 for k, v in r.items()} for r in rows]
+    out, seen = [], set()
     for i, r in enumerate(rows):
         t = str(r.get("ticker") or r.get("symbol") or "").strip().upper()
         if not t:
             raise ScreenError("company #%d has no ticker" % (i + 1))
+        if t in seen:
+            raise ScreenError("duplicate company ticker: %s" % t)
+        seen.add(t)
         r["ticker"] = t
         out.append(r)
     return out
@@ -99,11 +115,11 @@ def add_prices(rows, prices_path):
     prices = {k.upper(): v for k, v in (data.get("prices", data) or {}).items()}
     for r in rows:
         p = to_number(prices.get(r["ticker"]))
-        if not isinstance(p, (int, float)) or p <= 0:
+        if isinstance(p, bool) or not isinstance(p, (int, float)) or p <= 0:
             continue
         r["price"] = p
         eps = to_number(r.get("eps_ttm"))
-        if isinstance(eps, (int, float)):
+        if not isinstance(eps, bool) and isinstance(eps, (int, float)):
             r["earnings_yield"] = round(100.0 * eps / p, 2)
             if eps > 0:
                 r["pe"] = round(p / eps, 1)
@@ -124,18 +140,43 @@ def check_rules(spec):
     if not isinstance(spec, dict) or not isinstance(spec.get("rules", []), list):
         raise ScreenError("rules must be {\"rules\": [...]}")
     for i, r in enumerate(spec.get("rules", [])):
-        if "metric" not in r or "op" not in r or "value" not in r:
+        if not isinstance(r, dict) or "metric" not in r or "op" not in r or "value" not in r:
             raise ScreenError("rule #%d needs metric, op and value: %r" % (i + 1, r))
+        if not isinstance(r["metric"], str) or not r["metric"].strip():
+            raise ScreenError("rule metric must be a nonempty string")
         if r["op"] not in OPS:
             raise ScreenError("rule #%d: unknown op %r (use one of %s)" % (i + 1, r["op"],
                                                                           ", ".join(OPS)))
+        if isinstance(r["value"], float) and not math.isfinite(r["value"]):
+            raise ScreenError("rule values must be finite")
         if r["op"] == "between" and not (isinstance(r["value"], list) and len(r["value"]) == 2):
             raise ScreenError("rule #%d: between needs [low, high]" % (i + 1))
         if r["op"] in ("in", "not in") and not isinstance(r["value"], list):
             raise ScreenError("rule #%d: %s needs a list" % (i + 1, r["op"]))
+        if r["op"] in (">", ">=", "<", "<=", "between"):
+            values = r["value"] if r["op"] == "between" else [r["value"]]
+            if any(isinstance(v, bool) or not isinstance(v, (int, float))
+                   or not math.isfinite(v) for v in values):
+                raise ScreenError("rule #%d needs finite numeric bounds" % (i + 1))
+            if r["op"] == "between" and values[0] > values[1]:
+                raise ScreenError("rule #%d: lower bound exceeds upper bound" % (i + 1))
+    if not isinstance(spec.get("rank", []), list):
+        raise ScreenError("rank must be a list")
+    seen_metrics = set()
     for i, k in enumerate(spec.get("rank", [])):
-        if "metric" not in k or k.get("order", "desc") not in ("asc", "desc"):
+        if not isinstance(k, dict) or "metric" not in k or k.get("order", "desc") not in ("asc", "desc"):
             raise ScreenError("rank #%d needs a metric and order asc or desc" % (i + 1))
+        if not isinstance(k["metric"], str) or not k["metric"].strip():
+            raise ScreenError("rank metric must be a nonempty string")
+        weight = k.get("weight", 1)
+        if isinstance(weight, bool) or not isinstance(weight, (int, float)) or not math.isfinite(weight) or weight <= 0:
+            raise ScreenError("rank weights must be finite and positive")
+        if k["metric"] in seen_metrics:
+            raise ScreenError("duplicate rank metric: %s" % k["metric"])
+        seen_metrics.add(k["metric"])
+    top = spec.get("top")
+    if top is not None and (isinstance(top, bool) or not isinstance(top, int) or top < 1):
+        raise ScreenError("top must be a positive integer")
     if spec.get("missing", "fail") not in ("fail", "skip"):
         raise ScreenError("missing must be \"fail\" or \"skip\"")
 
@@ -153,7 +194,7 @@ def _fmt(v):
 def check(company, rule):
     """(passed, reason). passed is None when the metric is missing."""
     m, op, want = rule["metric"], rule["op"], rule["value"]
-    have = company.get(m)
+    have = to_number(company.get(m))
     if have is None or have == "":
         return None, "%s is missing" % m
     if op in ("in", "not in"):
@@ -164,15 +205,19 @@ def check(company, rule):
     if op in ("==", "!=") and not isinstance(have, (int, float)):
         ok = (str(have).upper() == str(want).upper()) == (op == "==")
         return ok, "%s %s %s %s" % (m, _fmt(have), op, _fmt(want))
-    if not isinstance(have, (int, float)):
+    if isinstance(have, bool) or not isinstance(have, (int, float)):
         return False, "%s is %r, not a number" % (m, have)
     if op == "between":
         lo, hi = want
         ok = lo <= have <= hi
         return ok, "%s %s %s %s to %s" % (m, _fmt(have), "is within" if ok else "is outside",
                                           _fmt(lo), _fmt(hi))
-    ok = {">": have > want, ">=": have >= want, "<": have < want, "<=": have <= want,
-          "==": have == want, "!=": have != want}[op]
+    comparison = {">": operator.gt, ">=": operator.ge, "<": operator.lt,
+                  "<=": operator.le, "==": operator.eq, "!=": operator.ne}[op]
+    try:
+        ok = comparison(have, want)
+    except TypeError:
+        return False, "%s has an incompatible rule value" % m
     if ok:
         return True, "%s %s %s %s" % (m, _fmt(have), op, _fmt(want))
     return False, "%s %s, needs %s %s" % (m, _fmt(have), op, _fmt(want))
@@ -180,6 +225,7 @@ def check(company, rule):
 
 def screen(companies, spec):
     """Every company with pass/fail and reasons; passing ones ranked."""
+    check_rules(spec)
     rules = spec.get("rules", [])
     missing = spec.get("missing", "fail")
     results = []
@@ -211,17 +257,17 @@ def rank(results, keys):
         return
     for k in keys:
         m, desc = k["metric"], k.get("order", "desc") == "desc"
-        vals = [(r, r["metrics"].get(m)) for r in winners]
+        vals = [(r, to_number(r["metrics"].get(m))) for r in winners]
         vals = [(r, v) for r, v in vals if isinstance(v, (int, float)) and not isinstance(v, bool)]
         if not vals:
             continue
         ordered = sorted(v for _, v in vals)
         n = len(ordered)
         for r, v in vals:
-            below = sum(1 for x in ordered if x < v)
-            equal = sum(1 for x in ordered if x == v)
+            below = bisect.bisect_left(ordered, v)
+            equal = bisect.bisect_right(ordered, v) - below
             pos = (below + (equal - 1) / 2.0) / (n - 1) if n > 1 else 1.0
-            r["rank_parts"][m] = round(pos if desc else 1.0 - pos, 3)
+            r["rank_parts"][m] = 1.0 if n == 1 else round(pos if desc else 1.0 - pos, 3)
     weights = {k["metric"]: float(k.get("weight", 1)) for k in keys}
     for r in winners:
         parts = r["rank_parts"]
@@ -273,6 +319,8 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
     try:
+        if args.top is not None and args.top < 1:
+            raise ScreenError("--top must be a positive integer")
         spec = load_rules(args.rules)
         companies = load_metrics(args.metrics)
         prices_as_of = add_prices(companies, args.prices) if args.prices else None
@@ -296,12 +344,7 @@ def main(argv=None):
     else:
         sys.stdout.write(render(results, spec, top, prices_as_of))
     if args.out:
-        folder = os.path.dirname(args.out)
-        if folder:
-            os.makedirs(folder, exist_ok=True)
-        with open(args.out, "w", encoding="utf-8") as fh:
-            json.dump(shortlist, fh, indent=2)
-            fh.write("\n")
+        atomic_write_json(args.out, shortlist)
         if not args.json:
             print("wrote %s" % args.out)
     return 0 if passed else 1

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Autonomous 10-hour crypto paper-trading daemon.
+"""Legacy 10-hour SMC crypto paper experiment. No live broker execution.
 
-Hooks into the trader-skill pack (smc_engine, kronos_extended, orchestrator
-logic, budget sizing, risk gate, tax) and runs a live paper-trading session
-on 10 liquid crypto pairs in INR via Yahoo Finance, bypassing NSE market-hour
-restrictions for 24/7 crypto execution.
+Uses the implemented SMC candidates, BTC macro check, risk gates and local
+paper accounting on sampled crypto candles. The data adapter tries Binance
+and then Yahoo. This runner does not call Kronos or a broker. Each fresh run
+writes to a new paper_runs subdirectory.
 
 Usage: python run_crypto_10h.py [--duration 36000] [--dry-run]
 """
@@ -16,16 +16,13 @@ import math
 import os
 import signal
 import sys
-import threading
 import time
 import traceback
-import urllib.request
-import urllib.error
+import uuid
 
-import numpy as np
 
 _ROOT = os.path.dirname(os.path.abspath(__file__))
-for _p in ("trader-smc", "trader-kronos", "trader-orchestrator"):
+for _p in ("trader-smc", "trader-risk", "trader-brain"):
     _path = os.path.join(_ROOT, _p)
     if os.path.isdir(_path) and _path not in sys.path:
         sys.path.insert(0, _path)
@@ -38,28 +35,18 @@ except Exception:
     HAS_SMC = False
 
 try:
-    import kronos_extended as kronos_mod
-    HAS_KRONOS = hasattr(kronos_mod, "KronosExtendedPredictor")
-except Exception:
-    kronos_mod = None
-    HAS_KRONOS = False
-
-try:
     import check as risk_gates
     HAS_RISK_GATES = True
 except Exception:
     risk_gates = None
     HAS_RISK_GATES = False
 
-try:
-    import lots as tax_mod
-    HAS_TAX = True
-except Exception:
-    tax_mod = None
-    HAS_TAX = False
-
 from trader_india_utils import (inr, fetch_crypto_ohlcv, get_closed_candles,
                                 get_active_crypto_killzone, get_usdt_inr_rate)
+
+from paper_runner_utils import (now_ist as _now, restore_time, observed_price, observed_exit,
+                                entry_pause_reason, cooldown_state, restore_cooldown, positive_vda_gains)
+from trader_india_utils import IST, interval_seconds, atomic_write_json
 
 # ------------------------------------------------------------------- config
 
@@ -82,10 +69,25 @@ SESSION_DURATION_SECONDS = 36000
 HTF_INTERVAL = "15m"
 LTF_INTERVAL = "5m"
 
-_LEDGER_PATH = os.path.join(_ROOT, "trader-orchestrator", "state", "self_test_ledger.json")
+_LEDGER_PATH = os.path.join(_ROOT, "crypto_10h_ledger.json")
 ORDERS_LOG = os.path.join(_ROOT, "orders_log.txt")
 REPORT_LOG = os.path.join(_ROOT, "crypto_10h_report.txt")
 BALANCE_FILE = os.path.join(_ROOT, "initial_balance.txt")
+SESSION_STATE = os.path.join(_ROOT, "session_state.json")
+
+
+def configure_output_dir(path=None):
+    """Every new experiment gets its own outputs; existing journals are preserved."""
+    global ORDERS_LOG, REPORT_LOG, BALANCE_FILE, _LEDGER_PATH, SESSION_STATE
+    folder = os.path.abspath(path or os.path.join(_ROOT, "paper_runs", "crypto_10h_" +
+                            _now().strftime("%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:8]))
+    os.makedirs(folder, exist_ok=False)
+    ORDERS_LOG = os.path.join(folder, "orders_log.txt")
+    REPORT_LOG = os.path.join(folder, "report.txt")
+    BALANCE_FILE = os.path.join(folder, "initial_balance.txt")
+    _LEDGER_PATH = os.path.join(folder, "paper_ledger.json")
+    SESSION_STATE = os.path.join(folder, "session_state.json")
+    return folder
 
 
 class SessionState:
@@ -97,6 +99,7 @@ class SessionState:
         self.realized_pnl = 0.0
         self.total_fees = 0.0
         self.tds_total = 0.0
+        self.tds_withheld = 0.0
         self.wins = 0
         self.losses = 0
         self.peak_equity = INITIAL_CAPITAL
@@ -104,52 +107,25 @@ class SessionState:
         self.model_stats = {}
         self.trade_log = []
         self.running = True
+        self.entry_pause_until = None
+        self.loss_pause_at_count = None
+        self.current_prices = {}
 
     def equity(self, prices):
         pos_val = 0.0
         for sym, pos in self.positions.items():
             p = prices.get(sym, pos.get("entry_price", 0))
             pos_val += pos["quantity"] * p
-        return self.cash + pos_val
-
-
-# ------------------------------------------------------------------- data feed
-
-def fetch_candles(symbol, interval="5m", period="1d"):
-    """Fetch OHLCV candles from Yahoo Finance. Works for -INR crypto pairs."""
-    url = ("https://query1.finance.yahoo.com/v8/finance/chart/%s"
-           "?interval=%s&range=%s" % (symbol, interval, period))
-    req = urllib.request.Request(url, headers={
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                      "AppleWebKit/537.36 (KHTML, like Gecko) "
-                      "Chrome/124.0.0.0 Safari/537.36"})
-    raw = urllib.request.urlopen(req, timeout=30).read().decode()
-    data = json.loads(raw)
-    result = data["chart"]["result"][0]
-    ts = result["timestamp"]
-    q = result["indicators"]["quote"][0]
-    candles = []
-    for i in range(len(ts)):
-        if q["open"][i] is None:
-            continue
-        candles.append({
-            "timestamp": _dt.datetime.fromtimestamp(ts[i]),
-            "open": float(q["open"][i]),
-            "high": float(q["high"][i]),
-            "low": float(q["low"][i]),
-            "close": float(q["close"][i]),
-            "volume": float(q.get("volume", [0] * len(ts))[i] or 0),
-        })
-    return candles
+        return self.cash + pos_val + self.tds_withheld
 
 
 # ------------------------------------------------------------------- sizing
 
 def size_position(symbol, price, cash_available, risk_per_trade, sl_distance):
     """Position sizing: whole units under 5000 INR, fractional (0.0001) above."""
-    if price <= 0 or sl_distance <= 0:
+    if any(not math.isfinite(float(v)) or float(v) <= 0 for v in (price, sl_distance, cash_available, risk_per_trade)):
         return 0, 0.0
-    by_risk = risk_per_trade / sl_distance
+    by_risk = risk_per_trade / (sl_distance + 2 * price * EXCHANGE_FEE_PCT)
     by_alloc = (INITIAL_CAPITAL * MAX_ALLOCATION_PCT) / price
     by_cash = cash_available / price
     raw_qty = min(by_risk, by_alloc, by_cash)
@@ -198,7 +174,7 @@ def update_report(session, current_prices, elapsed, force_final=False):
     win_rate = (session.wins / total_trades * 100) if total_trades else 0
     net_pnl = equity - INITIAL_CAPITAL
     net_pct = (net_pnl / INITIAL_CAPITAL * 100)
-    vda_tax = max(0, session.realized_pnl) * VDA_TAX_RATE
+    vda_tax = positive_vda_gains(session.trade_log) * VDA_TAX_RATE
     vda_cess = vda_tax * VDA_CESS_RATE
     vda_total = vda_tax + vda_cess
 
@@ -222,7 +198,8 @@ def update_report(session, current_prices, elapsed, force_final=False):
     lines.append("Total Fees Paid:    %s INR" % _fmt(session.total_fees))
     lines.append("VDA Tax (30%%):      %s INR" % _fmt(vda_tax))
     lines.append("Cess (4%%):          %s INR" % _fmt(vda_cess))
-    lines.append("Total Tax Liability: %s INR" % _fmt(vda_total))
+    lines.append("Illustrative VDA tax on recorded positive gains: %s INR" % _fmt(vda_total))
+    lines.append("Tax estimate excludes surcharge; legacy missing trade details limit completeness.")
     lines.append("Post-Tax P&L:       %s INR" % _fmt(net_pnl - vda_total))
     lines.append("TDS Tracked (1%%):   %s INR" % _fmt(session.tds_total))
     lines.append("")
@@ -298,8 +275,8 @@ def update_report(session, current_prices, elapsed, force_final=False):
     lines.append("")
     lines.append("=" * 70)
     lines.append("Paper trading only. Not financial advice.")
-    lines.append("Powered by: trader-smc, trader-kronos, trader-brain,")
-    lines.append("            trader-orchestrator, trader-budget, trader-risk, trader-tax")
+    lines.append("Legacy SMC paper experiment; no Kronos forecasts or broker fills.")
+    lines.append("Exits use sampled prices only; intrabar stop/target sequencing is unobserved.")
     lines.append("=" * 70)
 
     with open(REPORT_LOG, "w", encoding="utf-8") as f:
@@ -334,20 +311,10 @@ def scan_and_trade(session, current_prices, cooldown_tracker=None):
     - 30-minute symbol cooldown after sell (60 min after 2 consecutive losses)
     - Breakeven stop ratchet at +1.0R
     """
-    now = _dt.datetime.now()
+    now = _now()
     new_positions_opened = 0
     if cooldown_tracker is None:
         cooldown_tracker = risk_gates.CooldownTracker() if HAS_RISK_GATES else None
-
-    # === PHASE 0: Session circuit breaker check ===
-    if HAS_RISK_GATES and session.peak_equity > 0:
-        drawdown = 1 - (session.equity(current_prices) / session.peak_equity)
-        consecutive_losses = sum(1 for t in reversed(session.trade_log) if t["pnl"] < 0)
-        cb_ok, cb_reasons = risk_gates.check_session_circuit_breaker(drawdown, consecutive_losses)
-        if not cb_ok:
-            for reason in cb_reasons:
-                _log_error("CIRCUIT BREAKER: %s (paused for 60 min)" % reason)
-            return 0
 
     # === PHASE 1: Check existing positions for SL/TP/exit/breakeven ratchet ===
     for sym in list(session.positions.keys()):
@@ -356,21 +323,17 @@ def scan_and_trade(session, current_prices, cooldown_tracker=None):
             raw_ltf = fetch_crypto_ohlcv(sym, LTF_INTERVAL, 200)
             if not raw_ltf:
                 continue
-            closed_ltf = get_closed_candles(raw_ltf)
-            if not closed_ltf:
-                continue
+            closed_ltf = get_closed_candles(raw_ltf, interval=LTF_INTERVAL)
             latest = raw_ltf[-1]
-            cp = latest["close"]
+            now = _now()
+            cp = observed_price(raw_ltf, LTF_INTERVAL, now)
             current_prices[sym] = cp
 
-            # Hard SL/TP execution on the LIVE tick
-            if latest["low"] <= pos["sl"]:
-                _close_position(session, sym, pos["sl"], current_prices,
-                                "SL_HIT", now, cooldown_tracker)
-                continue
-            if latest["high"] >= pos["tp"]:
-                _close_position(session, sym, pos["tp"], current_prices,
-                                "TP_HIT", now, cooldown_tracker)
+            # Candle ranges may predate entry; only a new sampled price can exit.
+            exit_observation = observed_exit(pos, cp)
+            if exit_observation:
+                _close_position(session, sym, exit_observation[0], current_prices,
+                                exit_observation[1], now, cooldown_tracker)
                 continue
 
             # Breakeven stop ratchet at +1.0R
@@ -392,20 +355,26 @@ def scan_and_trade(session, current_prices, cooldown_tracker=None):
         except Exception as exc:
             _log_error("position check %s: %s" % (sym, exc))
 
+    pause = entry_pause_reason(session, risk_gates if HAS_RISK_GATES else None, current_prices, now)
+    if pause:
+        _log_error("NEW ENTRIES PAUSED: %s; protective exits remain active" % pause)
+        return 0
+
     # === PHASE 2: BTC macro regime gate ===
-    btc_bearish = False
+    btc_bearish = True  # Missing macro data cannot permit new altcoin entries.
     if HAS_SMC:
         try:
-            from trader_brain.brain_cli import check_btc_macro_regime
+            from brain_cli import check_btc_macro_regime
             btc_regime = check_btc_macro_regime()
-            btc_bearish = btc_regime.get("bearish", False)
+            known = all(btc_regime.get(key) in ("up", "down") for key in ("btc_1h_trend", "btc_15m_trend"))
+            btc_bearish = not known or btc_regime.get("bearish", True)
             if btc_bearish:
                 _log_error("BTC MACRO GATE: BTC is bearish (%s 1H, %s 15m). "
                            "All altcoin buys vetoed." % (
-                               btc_regime["btc_1h_trend"],
-                               btc_regime["btc_15m_trend"]))
-        except Exception:
-            pass
+                               btc_regime.get("btc_1h_trend", "unknown"),
+                               btc_regime.get("btc_15m_trend", "unknown")))
+        except Exception as exc:
+            _log_error("BTC macro unavailable; altcoin entries blocked: %s" % exc)
 
     # === PHASE 3: Scan for new entry opportunities ===
     if len(session.positions) >= MAX_POSITIONS:
@@ -437,12 +406,14 @@ def scan_and_trade(session, current_prices, cooldown_tracker=None):
             if not raw_htf or not raw_ltf or len(raw_htf) < 20 or len(raw_ltf) < 10:
                 continue
 
-            closed_htf = get_closed_candles(raw_htf)
-            closed_ltf = get_closed_candles(raw_ltf)
+            closed_htf = get_closed_candles(raw_htf, interval=HTF_INTERVAL)
+            closed_ltf = get_closed_candles(raw_ltf, interval=LTF_INTERVAL)
             if len(closed_htf) < 20 or len(closed_ltf) < 10:
                 continue
 
-            price = raw_ltf[-1]["close"]
+            now = _now()
+            price = observed_price(raw_ltf, LTF_INTERVAL, now)
+            observed_price(raw_htf, HTF_INTERVAL, now)
             current_prices[sym] = price
 
             if not HAS_SMC:
@@ -475,11 +446,11 @@ def scan_and_trade(session, current_prices, cooldown_tracker=None):
             if zone != "discount":
                 continue
             # 3. 3 B's at least partially aligned
-            if not three_bs.get("liquidity_taken") and not three_bs.get("mss_done"):
+            if not three_bs.get("all_three") or ltf_state["structure"]["trend"] != "up":
                 continue
             # 4. Must have a valid entry model
             if model_name not in ("M1_IDM_SWEEP", "M2_FIRST_OB",
-                                  "M3_HTF_POI_LTF_MSS", "M4_EXTREME_OB"):
+                                  "M4_EXTREME_OB"):
                 continue
             # 5. BTC macro regime gate (altcoins only)
             if btc_bearish and "BTC" not in sym.upper():
@@ -567,9 +538,10 @@ def _close_position(session, sym, exit_price, current_prices, reason, now,
     gross_exit = round(qty * exit_price, 2)
     fee = round(gross_exit * EXCHANGE_FEE_PCT, 2)
     tds = round(gross_exit * TDS_RATE, 2)
-    session.cash += (gross_exit - fee)
+    session.cash += (gross_exit - fee - tds)
     session.total_fees += fee
     session.tds_total += tds
+    session.tds_withheld += tds
 
     buy_gross = pos["gross"]
     pnl = round(gross_exit - buy_gross - fee - pos["fee"], 2)
@@ -589,12 +561,14 @@ def _close_position(session, sym, exit_price, current_prices, reason, now,
     if cooldown_tracker:
         cooldown_tracker.record_sell(sym, was_loss=was_loss)
 
-    duration = (now - pos["entry_time"]).total_seconds()
+    duration = (now - restore_time(pos["entry_time"])).total_seconds()
     dur_str = _fmt_elapsed(duration)
     session.trade_log.append({
         "pair": sym, "side": "LONG", "quantity": qty,
         "entry_price": pos["entry_price"], "exit_price": exit_price,
         "pnl": pnl, "duration": dur_str, "model": pos["model"],
+        "taxable_gain": max(0, gross_exit - buy_gross),
+        "entry_time": restore_time(pos["entry_time"]).isoformat(), "exit_time": now.isoformat(),
         "reason": reason,
     })
 
@@ -614,7 +588,13 @@ def _close_position(session, sym, exit_price, current_prices, reason, now,
 def _force_close_all(session, current_prices, now):
     for sym in list(session.positions.keys()):
         pos = session.positions[sym]
-        cp = current_prices.get(sym, pos["entry_price"])
+        try:
+            now = _now()
+            cp = observed_price(fetch_crypto_ohlcv(sym, LTF_INTERVAL, 2), LTF_INTERVAL, now)
+        except Exception as exc:
+            _log_error("Unresolved final paper position %s: no fresh observation (%s)" % (sym, exc))
+            continue
+        current_prices[sym] = cp
         _close_position(session, sym, cp, current_prices, "FORCE_CLOSE_10H", now)
 
 
@@ -643,19 +623,20 @@ def update_ledger(session, current_prices):
             "entry_time": pos["entry_time"].isoformat(),
             "unrealized_pnl": unrealized,
         })
-    with open(_LEDGER_PATH, "w", encoding="utf-8") as f:
-        json.dump(ledger, f, indent=2)
-        f.write("\n")
+    ledger["execution_model"] = "legacy_paper_observed_price_only"
+    atomic_write_json(_LEDGER_PATH, ledger)
 
     # Persist session state for crash recovery
-    state_file = os.path.join(_ROOT, "session_state.json")
+    state_file = SESSION_STATE
     state = {
         "start_time": session.start_time.isoformat(),
+        "execution_model": "legacy_paper_observed_price_only",
         "cash": session.cash,
         "order_counter": session.order_counter,
         "realized_pnl": session.realized_pnl,
         "total_fees": session.total_fees,
         "tds_total": session.tds_total,
+            "tds_withheld": session.tds_withheld,
         "wins": session.wins,
         "losses": session.losses,
         "peak_equity": session.peak_equity,
@@ -679,11 +660,7 @@ def update_ledger(session, current_prices):
             for sym, pos in session.positions.items()
         },
     }
-    with open(state_file, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2, default=str)
-        f.write("\n")
-        f.flush()
-        f.close()
+    atomic_write_json(state_file, state)
 
 
 # ------------------------------------------------------------------- misc
@@ -691,7 +668,7 @@ def update_ledger(session, current_prices):
 def _log_error(msg):
     with open(ORDERS_LOG, "a", encoding="utf-8") as f:
         f.write("ERROR | %s | %s\n" % (
-            _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), msg))
+            _now().strftime("%Y-%m-%d %H:%M:%S"), msg))
         f.flush()
 
 
@@ -703,17 +680,19 @@ def _signal_handler(signum, frame):
 
 # ------------------------------------------------------------------- main loop
 
-def run_session(duration=SESSION_DURATION_SECONDS):
+def run_session(duration=SESSION_DURATION_SECONDS, output_dir=None):
+    folder = configure_output_dir(output_dir)
+    print("New isolated paper experiment: %s" % folder)
     session = SessionState()
     cooldown_tracker = (risk_gates.CooldownTracker()
                         if HAS_RISK_GATES else None)
     _signal_handler.session = session
     signal.signal(signal.SIGINT, _signal_handler)
 
-    session.start_time = _dt.datetime.now()
+    session.start_time = _now()
     print("Session started: %s" % session.start_time)
     print("Symbols: %s" % ", ".join(SYMBOLS))
-    print("SMC engine: %s | Kronos: %s" % (HAS_SMC, HAS_KRONOS))
+    print("SMC engine: %s | Risk gates: %s | Legacy paper experiment" % (HAS_SMC, HAS_RISK_GATES))
     print("Initial capital: %s INR" % _fmt(INITIAL_CAPITAL))
     print("Duration: %d seconds (%d hours)" % (duration, duration // 3600))
 
@@ -735,13 +714,10 @@ def run_session(duration=SESSION_DURATION_SECONDS):
         f.write("VDA Tax: 30%% + 4%% cess on positive gains\n")
         f.write("TDS on sells: 1%%\n\n")
         f.write("Active Skills:\n")
-        for skill in ("trader-smc (11-Chapter SMC/ICT Playbook Engine)",
-                      "trader-kronos (Kronos-2K forecaster)" if HAS_KRONOS else "trader-kronos (SKIPPED, no weights)",
-                      "trader-brain (decision logic)",
-                      "trader-orchestrator (ledger + calibration)",
-                      "trader-budget (position sizing)",
-                      "trader-risk (risk gate)",
-                      "trader-tax (VDA tax + TDS tracking)"):
+        for skill in ("trader-smc (implemented SMC candidates)",
+                      "trader-brain (BTC macro check only)",
+                      "trader-risk (crypto entry gates)",
+                      "local paper accounting and illustrative VDA/TDS estimates"):
             f.write("  - %s\n" % skill)
         f.write("\nUniverse:\n")
         for sym in SYMBOLS:
@@ -749,14 +725,14 @@ def run_session(duration=SESSION_DURATION_SECONDS):
         f.write("\n" + "=" * 50 + "\n")
         f.flush()
 
-    current_prices = {}
+    current_prices = dict(session.current_prices)
     cycle = 0
 
     while session.running:
-        elapsed = (_dt.datetime.now() - session.start_time).total_seconds()
+        elapsed = (_now() - session.start_time).total_seconds()
         if elapsed >= duration:
             print("\n10-hour duration reached. Force-closing all positions...")
-            _force_close_all(session, current_prices, _dt.datetime.now())
+            _force_close_all(session, current_prices, _now())
             update_report(session, current_prices, elapsed, force_final=True)
             update_ledger(session, current_prices)
             print("Final equity: %s INR" % _fmt(session.equity(current_prices)))
@@ -778,7 +754,7 @@ def run_session(duration=SESSION_DURATION_SECONDS):
             print("\r[%s] cycle %d | equity %s | positions %d | PnL %s | %s  " % (
                 _fmt_elapsed(elapsed), cycle, _fmt(equity),
                 len(session.positions), _fmt(session.realized_pnl),
-                _dt.datetime.now().strftime("%H:%M:%S")), end="", flush=True)
+                _now().strftime("%H:%M:%S")), end="", flush=True)
 
         except KeyboardInterrupt:
             break
@@ -787,7 +763,8 @@ def run_session(duration=SESSION_DURATION_SECONDS):
 
         time.sleep(SCAN_INTERVAL_SECONDS)
 
-    print("\nDaemon exiting.")
+    update_ledger(session, current_prices)
+    print("\nDaemon exiting. Open positions remain recorded if no fresh final quote was available.")
 
 
 # ------------------------------------------------------------------- CLI
@@ -796,12 +773,14 @@ def main():
     ap = argparse.ArgumentParser(description="10-hour autonomous crypto paper-trader")
     ap.add_argument("--duration", type=int, default=SESSION_DURATION_SECONDS)
     ap.add_argument("--dry-run", action="store_true",
-                    help="run one scan cycle and exit (for testing)")
+                    help="run one paper scan cycle with isolated local outputs")
+    ap.add_argument("--output-dir", help="new directory for this experiment; must not already exist")
     args = ap.parse_args()
 
     if args.dry_run:
+        configure_output_dir(args.output_dir)
         session = SessionState()
-        session.start_time = _dt.datetime.now()
+        session.start_time = _now()
         current_prices = {}
         opened = scan_and_trade(session, current_prices)
         print("Dry-run: %d positions opened, %d prices fetched" % (
@@ -810,7 +789,7 @@ def main():
             print("  %s: %s INR" % (sym, _fmt(p)))
         return
 
-    run_session(duration=args.duration)
+    run_session(duration=args.duration, output_dir=args.output_dir)
 
 
 if __name__ == "__main__":

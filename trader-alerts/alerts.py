@@ -46,17 +46,18 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import urllib.parse
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from trader_india_utils import IndiaError, NSEClient, to_yf_ticker
+from trader_india_utils import IndiaError, NSEClient, to_yf_ticker, nse_symbol, clean_number, atomic_write_json, IST
 
 PAUSE = 0.5
 
 NSE_HOLIDAYS = {
-    "2026-01-15": "Makar Sankranti / Pongal",
+    "2026-01-15": "Municipal Corporation Election - Maharashtra",
     "2026-01-26": "Republic Day",
     "2026-03-03": "Holi",
     "2026-03-26": "Ram Navami",
@@ -92,6 +93,8 @@ def ist_offset(utc):
 
 
 def to_ist(utc):
+    if utc.tzinfo is not None:
+        return utc.astimezone(IST).replace(tzinfo=None)
     return utc.replace(tzinfo=None) + ist_offset(utc)
 
 
@@ -118,6 +121,8 @@ def trading_day(d):
     """(is_trading_day, reason). Weekends and the NSE holiday list."""
     if d.weekday() >= 5:
         return False, "weekend"
+    if d.year not in CALENDAR_YEARS:
+        return False, "holiday calendar unavailable for this year"
     name = NSE_HOLIDAYS.get(d.isoformat())
     if name:
         return False, "NSE holiday: " + name
@@ -187,6 +192,8 @@ def get_crypto_killzone(now_ist=None):
     if isinstance(now_ist, (tuple, list)):
         h, m = now_ist[0], now_ist[1]
     else:
+        if now_ist.tzinfo is not None:
+            now_ist = now_ist.astimezone(IST)
         h, m = now_ist.hour, now_ist.minute
     now_min = h * 60 + m
     for kz in CRYPTO_KILLZONES_IST:
@@ -201,11 +208,11 @@ def get_crypto_killzone(now_ist=None):
 
 def yahoo_url(sym, exchange="NSE"):
     return "https://query1.finance.yahoo.com/v8/finance/chart/%s?range=1d&interval=1d" \
-        % to_yf_ticker(sym, exchange)
+        % urllib.parse.quote(to_yf_ticker(sym, exchange), safe="")
 
 
 def nse_url(sym):
-    return "https://www.nseindia.com/api/quote-equity?symbol=%s" % sym.upper()
+    return "https://www.nseindia.com/api/quote-equity?" + urllib.parse.urlencode({"symbol": nse_symbol(sym)})
 
 
 def fetch(url, timeout=20):
@@ -233,48 +240,58 @@ def parse_yahoo(text, sym):
         raise AlertError("Yahoo has no data for %s: %s"
                          % (sym, err.get("description", "unknown ticker")))
     m = res[0].get("meta", {})
-    price = m.get("regularMarketPrice")
-    if price is None:
+    price = clean_number(m.get("regularMarketPrice"))
+    if price is None or price <= 0:
         raise AlertError("Yahoo has no price for %s" % sym)
+    if m.get("currency") not in (None, "INR"):
+        raise AlertError("Yahoo returned a non-INR quote for %s" % sym)
     t = m.get("regularMarketTime")
     when = (datetime.datetime.fromtimestamp(t, datetime.timezone.utc)
             .strftime("%Y-%m-%dT%H:%M:%SZ") if t else "")
     q = (res[0].get("indicators", {}).get("quote") or [{}])[0]
     opens = [x for x in (q.get("open") or []) if x is not None]
-    return {"symbol": sym.upper(), "price": float(price), "open": opens[-1] if opens else None,
-            "high": m.get("regularMarketDayHigh"), "low": m.get("regularMarketDayLow"),
-            "prev_close": m.get("previousClose") or m.get("chartPreviousClose"),
+    return {"symbol": nse_symbol(sym), "price": price, "open": clean_number(opens[-1]) if opens else None,
+            "high": clean_number(m.get("regularMarketDayHigh")), "low": clean_number(m.get("regularMarketDayLow")),
+            "prev_close": clean_number(m.get("previousClose") or m.get("chartPreviousClose")),
             "time": when, "currency": m.get("currency"), "source": "yahoo"}
 
 
 def parse_nse_quote(data, sym):
     price_info = (data or {}).get("priceInfo") or data or {}
-    price = price_info.get("lastPrice") or (data or {}).get("lastPrice")
-    if price is None:
+    price = clean_number(price_info.get("lastPrice") or (data or {}).get("lastPrice"))
+    if price is None or price <= 0:
         raise AlertError("NSE has no price for %s (check the symbol)" % sym)
     meta = (data or {}).get("metadata") or {}
-    q = {"symbol": sym.upper(), "price": float(price),
-         "open": price_info.get("open"),
-         "high": price_info.get("intraDayHighLow", {}).get("max")
-                 or price_info.get("dayHigh"),
-         "low": price_info.get("intraDayHighLow", {}).get("min")
-                or price_info.get("dayLow"),
-         "prev_close": price_info.get("previousClose"),
-         "time": str(meta.get("lastUpdateTime") or ""),
+    raw_time = str(meta.get("lastUpdateTime") or "")
+    when = raw_time
+    for fmt in ("%d-%b-%Y %H:%M:%S", "%d-%b-%Y %H:%M", "%d-%m-%Y %H:%M:%S"):
+        try:
+            when = datetime.datetime.strptime(raw_time, fmt).replace(tzinfo=IST).astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            break
+        except ValueError:
+            continue
+    q = {"symbol": nse_symbol(sym), "price": price,
+         "open": clean_number(price_info.get("open")),
+         "high": clean_number((price_info.get("intraDayHighLow") or {}).get("max") or price_info.get("dayHigh")),
+         "low": clean_number((price_info.get("intraDayHighLow") or {}).get("min") or price_info.get("dayLow")),
+         "prev_close": clean_number(price_info.get("previousClose")),
+         "time": when,
          "currency": "INR", "source": "nse"}
     for src, dst in (("pricebandupper", "circuit_upper"), ("pricebandlower", "circuit_lower")):
         if price_info.get(src) is not None:
-            q[dst] = float(price_info[src])
+            q[dst] = clean_number(price_info[src])
     return q
 
 
 def get_quotes(symbols, source="yahoo", offline=None, exchange="NSE", pause=PAUSE):
     """{SYM: quote} and [errors]. One request per ticker, with a pause between."""
     quotes, errors, nse = {}, [], None
+    if source == "nse" and exchange != "NSE":
+        return {}, ["The NSE quote source does not provide BSE quotes"]
     if source == "nse":
         nse = NSEClient(offline=offline)
     for i, sym in enumerate(symbols):
-        sym = sym.upper().replace(".NS", "").replace(".BO", "").replace("-EQ", "")
+        sym = nse_symbol(sym)
         try:
             if offline:
                 path = os.path.join(offline, "%s-%s.json" % (source, sym))
@@ -294,7 +311,7 @@ def get_quotes(symbols, source="yahoo", offline=None, exchange="NSE", pause=PAUS
                     quotes[sym] = parse_nse_quote(data, sym)
                 else:
                     quotes[sym] = parse_yahoo(fetch(yahoo_url(sym, exchange)), sym)
-        except (AlertError, IndiaError) as e:
+        except (AlertError, IndiaError, ValueError, KeyError, TypeError, IndexError, OSError) as e:
             errors.append(str(e))
     return quotes, errors
 
@@ -305,13 +322,19 @@ def write_prices(path, quotes, now_utc, source):
         try:
             with open(path, encoding="utf-8") as fh:
                 old = json.load(fh)
-        except (ValueError, OSError):
-            old = {}
+        except (ValueError, OSError) as exc:
+            raise AlertError("cannot safely merge prices from %s: %s" % (path, exc)) from exc
+    if not isinstance(old, dict):
+        raise AlertError("prices file must be a JSON object")
     prices = dict(old.get("prices", {}))
     detail = dict(old.get("detail", {}))
     for s, q in quotes.items():
-        prices[s] = q["price"]
-        d = {"prev_close": q.get("prev_close"), "time": q.get("time"), "source": q.get("source")}
+        price = clean_number(q.get("price"))
+        if price is None or price <= 0:
+            raise AlertError("invalid quote for %s" % s)
+        prices[s] = price
+        d = {"prev_close": q.get("prev_close"), "time": q.get("time"), "source": q.get("source"),
+             "fetched_at": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"), "currency": q.get("currency", "INR")}
         for src, dst in (("circuit_upper", "circuit_upper"), ("circuit_lower", "circuit_lower")):
             if q.get(src) is not None:
                 d[dst] = q[src]
@@ -324,12 +347,7 @@ def write_prices(path, quotes, now_utc, source):
 
 
 def _write(path, doc):
-    d = os.path.dirname(path)
-    if d:
-        os.makedirs(d, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(doc, fh, indent=2)
-        fh.write("\n")
+    atomic_write_json(path, doc)
 
 
 def _read(path, default):
@@ -348,15 +366,21 @@ PRICE_TYPES = {"above", "below", "stop", "target", "pct_move", "opening_bell"}
 
 
 def validate(rule):
+    if not isinstance(rule, dict):
+        raise AlertError("each alert rule must be a JSON object")
     t = rule.get("type")
     if t not in PRICE_TYPES:
         raise AlertError("rule %s: unknown type %r" % (rule.get("id"), t))
     if t != "opening_bell" and not rule.get("symbol"):
         raise AlertError("rule %s needs a symbol" % rule.get("id"))
-    if t in ("above", "below", "stop", "target") and not isinstance(rule.get("price"), (int, float)):
+    if t in ("above", "below", "stop", "target") and (clean_number(rule.get("price")) is None or not isinstance(rule.get("price"), (int, float)) or rule["price"] <= 0):
         raise AlertError("rule %s needs a numeric price" % rule.get("id"))
-    if t == "pct_move" and not isinstance(rule.get("pct"), (int, float)):
+    if t == "pct_move" and (clean_number(rule.get("pct")) is None or not isinstance(rule.get("pct"), (int, float)) or rule["pct"] <= 0):
         raise AlertError("rule %s needs a numeric pct" % rule.get("id"))
+    if t == "pct_move" and rule.get("direction") not in (None, "up", "down"):
+        raise AlertError("direction must be up or down")
+    if rule.get("ref") is not None and (clean_number(rule["ref"]) is None or clean_number(rule["ref"]) <= 0):
+        raise AlertError("reference price must be positive and finite")
 
 
 def _rupees(x):
@@ -369,22 +393,34 @@ def evaluate(rules, quotes, status, state, now_utc):
     rung = state.setdefault("rung", {})
     today = status["date"]
     rings = []
+    def rang_today(rid):
+        value = rung.get(rid)
+        if not value:
+            return False
+        try:
+            stamp = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return to_ist(stamp).date().isoformat() == today
+        except (TypeError, ValueError):
+            return False
     for r in rules:
         validate(r)
-        rid = r.get("id") or "%s-%s" % (r.get("symbol", "market"), r["type"])
+        rid = r.get("id") or "%s-%s-%s-%s-%s" % (nse_symbol(r.get("symbol", "market")), r["type"],
+                r.get("price", r.get("pct", "")), r.get("direction", ""), r.get("ref", ""))
         typ = {"stop": "below", "target": "above"}.get(r["type"], r["type"])
         if typ == "opening_bell":
-            if status["open"] and rung.get(rid, "")[:10] != today:
+            if status["open"] and not rang_today(rid):
                 rings.append({"id": rid, "symbol": "",
                               "message": "Opening bell: the NSE regular session is "
                                          "open (%s IST)." % status["now_ist"]})
                 rung[rid] = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
             continue
-        sym = r["symbol"].upper()
+        sym = nse_symbol(r["symbol"])
         q = quotes.get(sym)
         if not q:
             continue
-        p = q["price"]
+        p = clean_number(q.get("price"))
+        if p is None or p <= 0:
+            continue
         if typ in ("above", "below"):
             hit = p >= r["price"] if typ == "above" else p <= r["price"]
             if hit and rid not in rung:
@@ -399,13 +435,13 @@ def evaluate(rules, quotes, status, state, now_utc):
             elif not hit and rid in rung and r.get("rearm"):
                 del rung[rid]
         elif typ == "pct_move":
-            ref = r.get("ref") or q.get("prev_close") or q.get("open")
-            if not ref:
+            ref = clean_number(r.get("ref") or q.get("prev_close"))
+            if ref is None or ref <= 0:
                 continue
             move = 100.0 * (p / float(ref) - 1)
             want = r.get("direction")
             hit = abs(move) >= r["pct"] and (not want or (want == "up") == (move > 0))
-            if hit and rung.get(rid, "")[:10] != today:
+            if hit and not rang_today(rid):
                 rings.append({"id": rid, "symbol": sym,
                               "message": "%s moved %+.2f%% to %s (from %s)."
                                          % (sym, move, _rupees(p), _rupees(ref))})
@@ -415,6 +451,8 @@ def evaluate(rules, quotes, status, state, now_utc):
 
 
 def _n(x):
+    if clean_number(x) is None:
+        raise AlertError("alert threshold must be finite")
     x = float(x)
     return str(int(x)) if x == int(x) else "%.2f" % x
 
@@ -460,7 +498,7 @@ def cmd_clock(a):
 
 
 def _clean_sym(s):
-    return str(s).upper().replace(".NS", "").replace(".BO", "").replace("-EQ", "")
+    return nse_symbol(str(s))
 
 
 def cmd_quote(a):
@@ -538,7 +576,7 @@ def cmd_add(a):
     else:
         if not a.symbol:
             raise AlertError("--symbol is required (or --opening-bell)")
-        sym = a.symbol.upper()
+        sym = nse_symbol(a.symbol)
         if a.above is not None:
             rule = {"type": "above", "price": a.above}
         elif a.below is not None:

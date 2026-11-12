@@ -37,16 +37,18 @@ import argparse
 import datetime as _dt
 import html as _html
 import json
+import math
 import os
 import re
 import sys
+import urllib.parse
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 from trader_india_utils import (IndiaError, NSEClient, clean_number, inr_crore,
-                                parse_date)
+                                parse_date, atomic_write_json)
 
 NSE_RESULTS = "/api/results-comparision?symbol=%s"
 SCREENER_URL = "https://www.screener.in/company/%s/consolidated/"
@@ -94,7 +96,8 @@ def nse_result_row(d):
     end = quarter_end(d.get("bsPeriod") or d.get("period") or d.get("quarter"))
     revenue = clean_number(d.get("revenue"))
     opm = clean_number(d.get("opm"))
-    net = clean_number(d.get("netProfit") or d.get("net_profit") or d.get("np"))
+    net = clean_number(next((d[k] for k in ("netProfit", "net_profit", "np")
+                             if d.get(k) is not None), None))
     eps = clean_number(d.get("eps"))
     if end is None or (revenue is None and net is None):
         return None
@@ -135,9 +138,13 @@ def _cell_text(cell):
 def parse_screener(html_text):
     """Screener.in's consolidated quarters table -> the same rows as NSE.
     The table carries id="quarters" itself or sits inside a div that has it."""
-    anchor = re.search(r'id="quarters"', html_text)
-    m = re.search(r"<table[^>]*>(.*?)</table>",
-                   html_text[anchor.end():] if anchor else html_text, re.S | re.I)
+    anchor = re.search(r'''<([a-z][a-z0-9]*)\b[^>]*\bid\s*=\s*['"]quarters['"][^>]*>''',
+                       html_text, re.I)
+    if not anchor:
+        raise IndiaError("no quarters section in the Screener.in page")
+    # The ID may be on the table itself or on a surrounding section.
+    section_start = anchor.start() if anchor.group(1).lower() == "table" else anchor.end()
+    m = re.search(r"<table[^>]*>(.*?)</table>", html_text[section_start:], re.S | re.I)
     if not m:
         raise IndiaError("no quarters table in the Screener.in page")
     trs = re.findall(r"<tr[^>]*>(.*?)</tr>", m.group(1), re.S | re.I)
@@ -146,11 +153,14 @@ def parse_screener(html_text):
     if not grid:
         raise IndiaError("Screener.in quarters table is empty")
     labels = [quarter_end(c) for c in grid[0][1:]]
-    rows = []
+    rows = [{"end": end, "period": end.strftime("%b %Y") if end else "",
+             "audited": "", "revenue": None, "opm_pct": None,
+             "operating_profit": None, "net_income": None, "eps": None,
+             "source": "Screener.in"} for end in labels]
     for cells in grid[1:]:
         if not cells:
             continue
-        key = cells[0].strip().lower()
+        key = cells[0].strip().lower().rstrip(" +")
         field = SCREENER_ROWS.get(key)
         if field is None:
             continue
@@ -158,23 +168,19 @@ def parse_screener(html_text):
         for i, end in enumerate(labels):
             if end is None or i >= len(values):
                 continue
-            while len(rows) < len(labels):
-                rows.append({"end": labels[len(rows)], "period": labels[len(rows)].strftime("%b %Y"),
-                             "audited": "", "revenue": None, "opm_pct": None,
-                             "operating_profit": None, "net_income": None, "eps": None,
-                             "source": "Screener.in"})
             rows[i][field] = values[i]
     out = []
     for i, r in enumerate(rows):
         if labels[i] is None:
             continue
-        if r.get("revenue") is not None and r.get("operating_profit") is not None \
+        if r.get("revenue") not in (None, 0) and r.get("operating_profit") is not None \
                 and r.get("opm_pct") is None:
             r["opm_pct"] = round(100.0 * r["operating_profit"] / r["revenue"], 1)
         for key in ("revenue", "operating_profit", "net_income"):
             if r.get(key) is not None:
                 r[key] = r[key] * CRORE
-        out.append(r)
+        if any(r.get(key) is not None for key in ("revenue", "net_income", "eps")):
+            out.append(r)
     if not out:
         raise IndiaError("Screener.in table had no rows this tool reads")
     by_end = {}
@@ -189,7 +195,7 @@ def fetch_quarters(symbol, offline=None, errors=None):
     """NSE first, Screener.in as the fallback. Returns (rows, source)."""
     nse = NSEClient(offline=offline)
     try:
-        rows = parse_nse_results(nse.get_json(NSE_RESULTS % symbol,
+        rows = parse_nse_results(nse.get_json(NSE_RESULTS % urllib.parse.quote(symbol, safe=""),
                                                name="results-%s.json" % symbol))
     except IndiaError as exc:
         if errors is not None:
@@ -198,7 +204,7 @@ def fetch_quarters(symbol, offline=None, errors=None):
     if rows:
         return rows, "NSE quarterly results"
     try:
-        rows = parse_screener(nse.get_text(SCREENER_URL % symbol,
+        rows = parse_screener(nse.get_text(SCREENER_URL % urllib.parse.quote(symbol, safe=""),
                                             name="screener-%s.html" % symbol))
     except IndiaError as exc:
         if errors is not None:
@@ -222,11 +228,17 @@ def _same_quarter_last_year(rows, end):
 def pct(a, b):
     if a is None or b in (None, 0):
         return None
+    if not math.isfinite(a) or not math.isfinite(b):
+        return None
     return round(100.0 * (a - b) / abs(b), 1)
 
 
 def analyse(rows, quarters=6, name=None, symbol=None):
     """Every number in the report, as a dict. All money in INR."""
+    if isinstance(quarters, bool) or not isinstance(quarters, int) or quarters < 1:
+        raise IndiaError("quarters must be a positive integer")
+    if len({r["end"] for r in rows}) != len(rows):
+        raise IndiaError("duplicate period ends: select one consistent results basis first")
     rows = sorted(rows, key=lambda r: r["end"], reverse=True)
     if not rows:
         raise IndiaError("no quarters to analyse for %s" % (symbol or "?"))
@@ -234,6 +246,8 @@ def analyse(rows, quarters=6, name=None, symbol=None):
     for i, r in enumerate(rows[:quarters]):
         prior = _same_quarter_last_year(rows, r["end"])
         prev = rows[i + 1] if i + 1 < len(rows) else None
+        if prev and not _adjacent_quarters(r["end"], prev["end"]):
+            prev = None
         net_margin = None
         if r.get("net_income") is not None and r.get("revenue"):
             net_margin = round(100.0 * r["net_income"] / r["revenue"], 1)
@@ -253,8 +267,8 @@ def analyse(rows, quarters=6, name=None, symbol=None):
     ttm = {}
     if len(rows) >= 4:
         last4 = rows[:4]
-        span = (last4[0]["end"] - last4[3]["end"]).days
-        if span < 400:
+        if all(_adjacent_quarters(a["end"], b["end"])
+               for a, b in zip(last4, last4[1:])):
             for key in ("revenue", "net_income"):
                 if all(r.get(key) is not None for r in last4):
                     ttm[key] = round(sum(r[key] for r in last4), 2)
@@ -262,6 +276,14 @@ def analyse(rows, quarters=6, name=None, symbol=None):
                 ttm["eps"] = round(sum(r["eps"] for r in last4), 2)
     return {"symbol": (symbol or "").upper(), "name": name or (symbol or "").upper(),
             "rows": out, "ttm": ttm, "source": rows[0].get("source", "")}
+
+
+def _adjacent_quarters(newer, older):
+    """Require consecutive calendar quarter ends, not just four nearby rows."""
+    return (newer.month in (3, 6, 9, 12) and older.month in (3, 6, 9, 12)
+            and (newer.year * 12 + newer.month) - (older.year * 12 + older.month) == 3
+            and newer == quarter_end(newer.strftime("%b %Y"))
+            and older == quarter_end(older.strftime("%b %Y")))
 
 
 def changes(result):
@@ -328,8 +350,9 @@ def render(result):
     t = result["ttm"]
     if t:
         out.append("")
-        out.append("Last 4 quarters: revenue %s cr, net profit %s cr, EPS \u20b9%.2f." % (
-            _cr(t.get("revenue")), _cr(t.get("net_income")), t["eps"]))
+        eps_text = "-" if t.get("eps") is None else "\u20b9%.2f" % t["eps"]
+        out.append("Last 4 quarters: revenue %s cr, net profit %s cr, EPS %s." % (
+            _cr(t.get("revenue")), _cr(t.get("net_income")), eps_text))
     out.append("")
     out.append("What changed:")
     for line in changes(result):
@@ -395,15 +418,8 @@ def main(argv=None):
                 existing = {r["ticker"]: r for r in json.load(fh).get("companies", [])}
         for r in rows:
             existing[r["ticker"]] = r
-        folder = os.path.dirname(args.metrics)
-        if folder:
-            os.makedirs(folder, exist_ok=True)
-        with open(args.metrics, "w", encoding="utf-8") as fh:
-            json.dump({"as_of": _dt.date.today().isoformat(),
-                       "unit": "INR",
-                       "companies": sorted(existing.values(), key=lambda r: r["ticker"])},
-                      fh, indent=2)
-            fh.write("\n")
+        atomic_write_json(args.metrics, {"as_of": _dt.date.today().isoformat(), "unit": "INR",
+                          "companies": sorted(existing.values(), key=lambda r: r["ticker"])})
         if not args.json:
             print("wrote %s (%d companies)" % (args.metrics, len(existing)))
     for e in errors:

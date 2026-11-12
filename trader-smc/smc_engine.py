@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Deterministic 11-Chapter Trading Master Playbook engine for trader-smc.
 
-Implements every rule from playbook_rules_spec.json (167 rules) as
-deterministic code on multi-timeframe OHLCV candle data. Zero approximation:
-each function cites the exact chapter rule it implements.
+Implements a documented subset of playbook_rules_spec.json on one OHLCV
+timeframe. Rule references explain intent; they are not proof of predictive
+accuracy or complete coverage.
 
 Standard library plus numpy (no pandas dependency).
 """
@@ -40,6 +40,38 @@ class SMCEngineError(Exception):
 
 
 # ---------------------------------------------------------------- helpers
+
+def _as_ist(timestamp):
+    if timestamp is None:
+        return None
+    if isinstance(timestamp, str):
+        try:
+            timestamp = _dt.datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise SMCEngineError("invalid ISO timestamp: %s" % timestamp) from exc
+    if not isinstance(timestamp, _dt.datetime):
+        raise SMCEngineError("timestamp must be a datetime or ISO datetime string")
+    ist = _dt.timezone(_dt.timedelta(hours=5, minutes=30))
+    return timestamp.replace(tzinfo=ist) if timestamp.tzinfo is None else timestamp.astimezone(ist)
+
+
+def validate_candles(candles):
+    previous = None
+    for i, c in enumerate(candles):
+        try:
+            o, h, l, close = [float(c[k]) for k in ("open", "high", "low", "close")]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise SMCEngineError("Candle %d needs numeric OHLC values" % i) from exc
+        if not all(math.isfinite(v) and v > 0 for v in (o, h, l, close)):
+            raise SMCEngineError("Candle %d has non-positive or non-finite prices" % i)
+        if h < max(o, close, l) or l > min(o, close, h):
+            raise SMCEngineError("Candle %d has inconsistent OHLC bounds" % i)
+        ts = _as_ist(c.get("timestamp"))
+        if ts is not None and previous is not None and ts <= previous:
+            raise SMCEngineError("Candle timestamps must be strictly increasing")
+        if ts is not None:
+            previous = ts
+
 
 def _body_close_above(candles, i, level):
     """CH03.R02: BOS requires a BODY CLOSE above the level."""
@@ -116,132 +148,67 @@ def find_swings(candles, min_bars=2):
 
 
 def map_structure(candles, start_index=None):
-    """Full structure mapping per Ch 3: BOS, CHoCH, IDM with the Five Hard Rules.
+    """Map body-close breaks using only swings confirmed by the current bar.
 
-    Returns a list of structure events in chronological order."""
-    if start_index is None:
-        start_index = _find_mapping_start(candles)
-
-    events = []
-    trend = None
-    last_hh = None
-    last_ll = None
-    last_hl = None
-    last_lh = None
-    last_choch = None
-    idm_active = None
-    idm_swept = False
-
-    for i in range(start_index + 1, len(candles)):
+    A radius-three pivot becomes available three bars after its location.
+    Appending future bars cannot rewrite earlier events.
+    """
+    if not candles:
+        return {"events": [], "trend": None, "idm_active": None, "idm_swept": False}
+    start = 0 if start_index is None else start_index
+    if not isinstance(start, int) or not 0 <= start < len(candles):
+        raise SMCEngineError("start_index must identify an existing candle")
+    events, trend, idm, idm_swept = [], None, None, False
+    high = {"index": start, "price": candles[start]["high"], "type": "high"}
+    low = {"index": start, "price": candles[start]["low"], "type": "low"}
+    confirmed_high, confirmed_low = None, None
+    radius = 3
+    for i in range(start + 1, len(candles)):
         c = candles[i]
-
-        # Detect new swing high / low
-        if last_hh is not None:
-            # Check for IDM sweep (CH03.R03: wick/tap is enough, no body close)
-            if idm_active is not None and not idm_swept:
-                if idm_active["type"] == "low" and c["low"] <= idm_active["price"]:
-                    idm_swept = True
-                    events.append({"type": "IDM_SWEPT", "index": i,
-                                   "price": idm_active["price"], "idm": idm_active})
-                elif idm_active["type"] == "high" and c["high"] >= idm_active["price"]:
-                    idm_swept = True
-                    events.append({"type": "IDM_SWEPT", "index": i,
-                                   "price": idm_active["price"], "idm": idm_active})
-
-            # Check for HH (body close above last HH per CH03.R02)
-            if _body_close_above(candles, i, last_hh["price"]):
+        j = i - radius
+        if j >= start + radius:
+            # Every value in this window is known by i; never inspect i + 1.
+            window = candles[j - radius:i + 1]
+            if all(candles[j]["high"] >= b["high"] for b in window):
+                confirmed_high = {"index": j, "price": candles[j]["high"], "type": "high", "confirmed_index": i}
                 if trend != "up":
-                    trend = "up"
-                events.append({"type": "BOS", "index": i, "price": last_hh["price"],
-                               "direction": "up", "level_type": "HH"})
-                last_hh = {"index": i, "price": c["high"]}
-                # After BOS, set new IDM from the left swing (CH03.R05: first nearest left)
-                idm_active = _find_first_left_swing(candles, i, "low")
-                idm_swept = False
-            elif _wick_above(candles, i, last_hh["price"]):
-                events.append({"type": "LIQUIDITY_SWEEP", "index": i,
-                               "price": last_hh["price"], "direction": "high"})
-
-        if last_ll is not None:
-            # Check for LL (body close below last LL)
-            if _body_close_below(candles, i, last_ll["price"]):
+                    high = confirmed_high
+            if all(candles[j]["low"] <= b["low"] for b in window):
+                confirmed_low = {"index": j, "price": candles[j]["low"], "type": "low", "confirmed_index": i}
                 if trend != "down":
-                    trend = "down"
-                events.append({"type": "BOS", "index": i, "price": last_ll["price"],
-                               "direction": "down", "level_type": "LL"})
-                last_ll = {"index": i, "price": c["low"]}
-                idm_active = _find_first_left_swing(candles, i, "high")
-                idm_swept = False
-            elif _wick_below(candles, i, last_ll["price"]):
-                events.append({"type": "LIQUIDITY_SWEEP", "index": i,
-                               "price": last_ll["price"], "direction": "low"})
-
-        # CHoCH: break of last HL (in up) or last LH (in down), ALWAYS a left swing (CH03.R04)
-        if trend == "up" and last_hl is not None:
-            if _body_close_below(candles, i, last_hl["price"]):
-                # CH03.R06: Only one CHoCH per trend change
-                if last_choch is None or last_choch["trend_before"] != "up":
-                    events.append({"type": "CHoCH", "index": i,
-                                   "price": last_hl["price"],
-                                   "direction": "down",
-                                   "trend_before": "up",
-                                   "swing_side": "left"})
-                    trend = "down"
-                    last_choch = {"trend_before": "up", "index": i}
-                    idm_active = _find_first_left_swing(candles, i, "high")
-                    idm_swept = False
-                last_hl = None
-
-        if trend == "down" and last_lh is not None:
-            if _body_close_above(candles, i, last_lh["price"]):
-                if last_choch is None or last_choch["trend_before"] != "down":
-                    events.append({"type": "CHoCH", "index": i,
-                                   "price": last_lh["price"],
-                                   "direction": "up",
-                                   "trend_before": "down",
-                                   "swing_side": "left"})
-                    trend = "up"
-                    last_choch = {"trend_before": "down", "index": i}
-                    idm_active = _find_first_left_swing(candles, i, "low")
-                    idm_swept = False
-                last_lh = None
-
-        # Track HL/LH for the next iteration
-        if i > 0:
-            if candles[i - 1]["low"] < c["low"] and _is_swing_low(candles, i - 1, 3):
-                if trend == "up":
-                    last_hl = {"index": i - 1, "price": candles[i - 1]["low"]}
-            if candles[i - 1]["high"] > c["high"] and _is_swing_high(candles, i - 1, 3):
-                if trend == "down":
-                    last_lh = {"index": i - 1, "price": candles[i - 1]["high"]}
-
-        # Update HH/LL tracking
-        if last_hh is None or c["high"] > last_hh["price"]:
-            if trend == "up" or trend is None:
-                last_hh = {"index": i, "price": c["high"]}
-        if last_ll is None or c["low"] < last_ll["price"]:
-            if trend == "down" or trend is None:
-                last_ll = {"index": i, "price": c["low"]}
-
-    return {"events": events, "trend": trend,
-            "idm_active": idm_active, "idm_swept": idm_swept}
-
+                    low = confirmed_low
+        if idm is not None and not idm_swept:
+            swept = c["low"] <= idm["price"] if idm["type"] == "low" else c["high"] >= idm["price"]
+            if swept:
+                idm_swept = True
+                events.append({"type": "IDM_SWEPT", "index": i, "price": idm["price"], "idm": dict(idm)})
+        direction = "up" if c["close"] > high["price"] else "down" if c["close"] < low["price"] else None
+        if direction:
+            level = high if direction == "up" else low
+            event = {"type": "CHoCH" if trend and trend != direction else "BOS",
+                     "index": i, "price": level["price"], "direction": direction}
+            if event["type"] == "CHoCH":
+                event.update(trend_before=trend, swing_side="left")
+            else:
+                event["level_type"] = "HH" if direction == "up" else "LL"
+            events.append(event)
+            trend = direction
+            idm = confirmed_low if direction == "up" else confirmed_high
+            idm_swept = False
+            if direction == "up":
+                high = {"index": i, "price": c["high"], "type": "high"}
+            else:
+                low = {"index": i, "price": c["low"], "type": "low"}
+        else:
+            if c["high"] > high["price"]:
+                events.append({"type": "LIQUIDITY_SWEEP", "index": i, "price": high["price"], "direction": "high"})
+            if c["low"] < low["price"]:
+                events.append({"type": "LIQUIDITY_SWEEP", "index": i, "price": low["price"], "direction": "low"})
+    return {"events": events, "trend": trend, "idm_active": idm, "idm_swept": idm_swept}
 
 def _find_mapping_start(candles):
-    """CH03.R07: Start from the lowest point of the big decline (if rising)
-    or the highest point of the big rally (if falling)."""
-    if len(candles) < 10:
-        return 0
-    first_half = candles[:len(candles) // 2]
-    second_half = candles[len(candles) // 2:]
-    first_avg = sum(c["close"] for c in first_half) / len(first_half)
-    second_avg = sum(c["close"] for c in second_half) / len(second_half)
-    if second_avg > first_avg:
-        min_idx = min(range(len(candles)), key=lambda i: candles[i]["low"])
-    else:
-        min_idx = max(range(len(candles)), key=lambda i: candles[i]["high"])
-    return min_idx
-
+    """Use a fixed chronological origin; global extremes introduce lookahead."""
+    return 0
 
 def _is_swing_low(candles, i, radius=3):
     if i < radius or i >= len(candles) - radius:
@@ -259,7 +226,7 @@ def _is_swing_high(candles, i, radius=3):
 
 def _find_first_left_swing(candles, current_i, swing_type, radius=3):
     """CH03.R05: The FIRST, NEAREST left swing is the IDM."""
-    for j in range(current_i - 1, max(current_i - 50, 0), -1):
+    for j in range(current_i - radius, max(current_i - 50, radius - 1), -1):
         if swing_type == "low" and _is_swing_low(candles, j, radius):
             return {"index": j, "price": candles[j]["low"], "type": "low"}
         if swing_type == "high" and _is_swing_high(candles, j, radius):
@@ -314,6 +281,7 @@ def detect_order_blocks(candles, fvgs, structure):
     refinement, and the first-vs-extreme distinction."""
     obs = []
     trend = structure.get("trend")
+    fvg_keys = {(f["start_idx"], f["type"]) for f in fvgs}
 
     for i in range(1, len(candles) - 1):
         c = candles[i]
@@ -322,9 +290,7 @@ def detect_order_blocks(candles, fvgs, structure):
         # Uptrend OB: last selling candle with FVG above (CH04.R09)
         if trend in ("up", None):
             if c["close"] < c["open"]:  # selling candle (colour doesn't matter per CH04.R10)
-                has_fvg_above = any(
-                    f["start_idx"] == i and f["type"] == "BISI"
-                    for f in fvgs)
+                has_fvg_above = (i, "BISI") in fvg_keys
                 if has_fvg_above:
                     ob = _build_ob(candles, i, "bullish", prev)
                     if ob:
@@ -333,9 +299,7 @@ def detect_order_blocks(candles, fvgs, structure):
         # Downtrend OB: last buying candle with FVG below
         if trend in ("down", None):
             if c["close"] > c["open"]:
-                has_fvg_below = any(
-                    f["start_idx"] == i and f["type"] == "SIBI"
-                    for f in fvgs)
+                has_fvg_below = (i, "SIBI") in fvg_keys
                 if has_fvg_below:
                     ob = _build_ob(candles, i, "bearish", prev)
                     if ob:
@@ -347,42 +311,37 @@ def detect_order_blocks(candles, fvgs, structure):
             ob["is_first"] = False
             ob["is_extreme"] = False
         obs[0]["is_first"] = True
-        obs[-1]["is_extreme"] = True
+        min(obs, key=lambda b: b["distal"] if b["direction"] == "bullish" else -b["distal"])["is_extreme"] = True
 
+    for ob in obs:
+        ob["formed_index"] = ob["index"] + 2
+        for j in range(ob["formed_index"] + 1, len(candles)):
+            bar = candles[j]
+            invalid = (bar["close"] < ob["distal"] if ob["direction"] == "bullish"
+                       else bar["close"] > ob["distal"])
+            touched = bar["low"] <= max(ob["proximal"], ob["distal"]) and bar["high"] >= min(ob["proximal"], ob["distal"])
+            if invalid or (touched and j < len(candles) - 1):
+                ob["mitigated"] = True
+                ob["invalidated"] = invalid
+                ob["mitigated_index"] = j
+                break
     return obs
 
 
 def _build_ob(candles, i, direction, prev_candle):
-    """Build an order block entry with wick/body refinement (CH04.R12)."""
+    """The distal edge is below a bullish zone and above a bearish zone."""
     c = candles[i]
     if direction == "bullish":
-        if prev_candle and c["low"] < prev_candle["low"]:
-            # Wick took the extreme: OB collapses to the wick (CH04.R12)
-            proximal = c["low"]
-            distal = c["high"]
-            zone_type = "wick"
-        else:
-            proximal = min(c["open"], c["close"])
-            distal = c["high"]
-            zone_type = "body"
+        wick = bool(prev_candle and c["low"] < prev_candle["low"])
+        proximal = min(c["open"], c["close"]) if wick else max(c["open"], c["close"])
+        distal = c["low"]
     else:
-        if prev_candle and c["high"] > prev_candle["high"]:
-            proximal = c["high"]
-            distal = c["low"]
-            zone_type = "wick"
-        else:
-            proximal = max(c["open"], c["close"])
-            distal = c["low"]
-            zone_type = "body"
-
-    mt = (proximal + distal) / 2
-    return {"index": i, "direction": direction,
-            "proximal": proximal, "distal": distal,
-            "mt": mt, "zone_type": zone_type,
-            "mitigated": False}
-
-
-# ---------------------------------------------------------------- Ch 5: Liquidity
+        wick = bool(prev_candle and c["high"] > prev_candle["high"])
+        proximal = max(c["open"], c["close"]) if wick else min(c["open"], c["close"])
+        distal = c["high"]
+    return {"index": i, "direction": direction, "proximal": proximal,
+            "distal": distal, "mt": (proximal + distal) / 2,
+            "zone_type": "wick" if wick else "body", "mitigated": False}
 
 def map_liquidity(candles, lookback_days=5):
     """CH05.R02-R03: Map external liquidity (PDH/PDL, swing highs/lows)
@@ -395,11 +354,15 @@ def map_liquidity(candles, lookback_days=5):
     internal = []
 
     # PDH / PDL
-    n = len(candles)
-    if n >= 2:
-        prev_day = candles[-2]
-        external.append({"type": "PDH", "price": prev_day["high"], "swept": False})
-        external.append({"type": "PDL", "price": prev_day["low"], "swept": False})
+    dated = [(i, c, _as_ist(c.get("timestamp"))) for i, c in enumerate(candles)]
+    if dated[-1][2] is not None:
+        today = dated[-1][2].date()
+        prior_dates = [ts.date() for _, _, ts in dated if ts is not None and ts.date() < today]
+        if prior_dates:
+            previous = max(prior_dates)
+            bars = [(i, c) for i, c, ts in dated if ts is not None and ts.date() == previous]
+            external.append({"type": "PDH", "price": max(c["high"] for _, c in bars), "index": bars[-1][0], "swept": False})
+            external.append({"type": "PDL", "price": min(c["low"] for _, c in bars), "index": bars[-1][0], "swept": False})
 
     # Swing highs / lows (external)
     for s in highs[-5:]:
@@ -418,12 +381,12 @@ def map_liquidity(candles, lookback_days=5):
         internal.append({"type": "EQL", "price": level, "swept": False})
 
     # Mark swept levels
-    last_c = candles[-1]
     for level in external + internal:
-        if level["type"] in ("PDH", "BSL", "EQH") and last_c["high"] > level["price"]:
-            level["swept"] = True
-        if level["type"] in ("PDL", "SSL", "EQL") and last_c["low"] < level["price"]:
-            level["swept"] = True
+        after = candles[level.get("index", len(candles) - 2) + 1:]
+        if level["type"] in ("PDH", "BSL", "EQH"):
+            level["swept"] = any(c["high"] > level["price"] for c in after)
+        if level["type"] in ("PDL", "SSL", "EQL"):
+            level["swept"] = any(c["low"] < level["price"] for c in after)
 
     return {"external": external, "internal": internal, "eqh": eqh, "eql": eql}
 
@@ -559,7 +522,8 @@ def compute_dealing_range(candles):
     return {"high": range_high, "low": range_low, "equilibrium": eq,
             "current_position": round(position, 4),
             "zone": "discount" if position < 0.5 else "premium",
-            "ote": ote}
+            "ote": ote,
+            "ote_sell": {level: range_low + level * (range_high - range_low) for level in OTE_LEVELS}}
 
 
 # ---------------------------------------------------------------- Ch 10: Killzones & CBDR
@@ -567,6 +531,7 @@ def compute_dealing_range(candles):
 def get_active_killzone(timestamp):
     """CH10.R04: Which IST killzone window is active right now?"""
     if isinstance(timestamp, _dt.datetime):
+        timestamp = _as_ist(timestamp)
         h, m = timestamp.hour, timestamp.minute
     else:
         h, m = timestamp[0], timestamp[1]
@@ -585,10 +550,11 @@ def compute_opening_range_cbdr(candles, open_time=(9, 15), close_time=(9, 30)):
     if not candles:
         return None
     opening_bars = []
-    for c in candles:
-        ts = c.get("timestamp")
-        if ts and isinstance(ts, _dt.datetime):
-            if (ts.hour, ts.minute) >= open_time and (ts.hour, ts.minute) <= close_time:
+    dated = [_as_ist(c.get("timestamp")) for c in candles]
+    current_day = dated[-1].date() if dated[-1] else None
+    for c, ts in zip(candles, dated):
+        if ts is not None and ts.date() == current_day:
+            if open_time <= (ts.hour, ts.minute) < close_time:
                 opening_bars.append(c)
     if len(opening_bars) < 2:
         return None
@@ -608,154 +574,94 @@ def compute_opening_range_cbdr(candles, open_time=(9, 15), close_time=(9, 30)):
 
 
 def check_three_bs(structure, fvgs, blocks):
-    """CH10.R03: The 3 B's: (1) Liquidity taken? (2) Imbalance rebalanced?
-    (3) MSS done?"""
-    # B1: Liquidity taken (IDM swept or a sweep event in recent history)
-    liquidity_taken = (structure.get("idm_swept", False) or
-                       any(e["type"] == "IDM_SWEPT"
-                           for e in structure.get("events", [])[-10:]))
-    # B2: Imbalance rebalanced (an FVG was tapped)
-    imbalance_rebalanced = any(f.get("mitigated") for f in fvgs[-5:])
-    # B3: MSS done (a CHoCH or BOS occurred)
-    mss_done = any(e["type"] in ("CHoCH", "BOS")
-                   for e in structure.get("events", [])[-10:])
-    return {"liquidity_taken": liquidity_taken,
-            "imbalance_rebalanced": imbalance_rebalanced,
-            "mss_done": mss_done,
-            "all_three": liquidity_taken and imbalance_rebalanced and mss_done}
+    """Require a recent directional liquidity sweep, rebalance and later break."""
+    trend = structure.get("trend")
+    events = structure.get("events", [])
+    recent = events[-10:]
+    wanted_side = "low" if trend == "up" else "high"
+    sweeps = [e for e in recent if (e["type"] == "IDM_SWEPT" and e.get("idm", {}).get("type") == wanted_side)
+              or (e["type"] == "LIQUIDITY_SWEEP" and e.get("direction") == wanted_side)]
+    # Preserve a recent completed sequence when another sweep follows it.
+    sweep_index = sweeps[0]["index"] if sweeps else None
+    breaks = [e for e in recent if e["type"] in ("BOS", "CHoCH") and e.get("direction") == trend
+              and sweep_index is not None and e["index"] >= sweep_index]
+    last_index = max((e["index"] for e in events), default=-1)
+    rebalances = [f for f in fvgs if f.get("mitigated") and f.get("type") == ("BISI" if trend == "up" else "SIBI")
+                  and sweep_index is not None and sweep_index <= f.get("mitigated_idx", -1) <= last_index]
+    liquidity_taken, imbalance_rebalanced, mss_done = bool(sweeps), bool(rebalances), bool(breaks)
+    return {"liquidity_taken": liquidity_taken, "imbalance_rebalanced": imbalance_rebalanced,
+            "mss_done": mss_done, "all_three": liquidity_taken and imbalance_rebalanced and mss_done}
 
-
-# ---------------------------------------------------------------- Ch 6: Entry Models
 
 def detect_entry_models(candles, structure, fvgs, blocks, liquidity, dealing_range,
                         market="equity"):
-    """CH06: Detect active entry models M1-M5.
+    """Detect the implemented single-timeframe setup candidates.
 
-    When market == 'crypto', M2 (First OB) and M4 (Extreme OB) are NOT
-    triggered on a mere touch; they require LTF (5m) displacement
-    confirmation (a bullish rejection candle after tapping the OB)."""
-    models = []
-    trend = structure.get("trend")
-    idm = structure.get("idm_active")
+    These are rule candidates, not calibrated success probabilities. M3
+    requires a separate higher/lower-timeframe pipeline and is not emitted.
+    """
+    if not candles or structure.get("trend") not in ("up", "down"):
+        return []
+    models, last = [], candles[-1]
+    trend, idm = structure["trend"], structure.get("idm_active")
     idm_swept = structure.get("idm_swept", False)
-    last_c = candles[-1] if candles else None
-    if not last_c:
-        return models
-
-    unmitigated_fvgs = [f for f in fvgs if not f.get("mitigated")]
-    unmitigated_obs = [b for b in blocks if not b.get("mitigated")]
-
-    # M1: IDM Sweep (IFSC candle body-closes beyond IDM)
-    if idm and idm_swept:
-        has_unmitigated = bool(unmitigated_fvgs or unmitigated_obs)
-        m1 = {"model": "M1_IDM_SWEEP", "trigger": "IDM swept by IFSC candle",
-              "probability": 0.50 if has_unmitigated else 0.95,
-              "idm_price": idm["price"],
-              "unmitigated_zones": has_unmitigated}
-        models.append(m1)
-
-    # M2: First Order Block (price tapped the first OB after IDM sweep)
-    first_ob = next((b for b in blocks if b.get("is_first") and not b.get("mitigated")), None)
-    if first_ob:
-        direction = first_ob["direction"]
-        touched = False
-        if direction == "bullish" and last_c["low"] <= first_ob["proximal"]:
-            touched = True
-        elif direction == "bearish" and last_c["high"] >= first_ob["proximal"]:
-            touched = True
-        if touched:
-            if market == "crypto" and direction == "bullish":
-                if _has_ltf_bullish_displacement(candles, first_ob):
-                    m2 = {"model": "M2_FIRST_OB",
-                          "trigger": "Price tapped first OB + LTF displacement confirmed",
-                          "probability": 0.80, "ob": first_ob,
-                          "ltf_confirmed": True}
-                    models.append(m2)
-            else:
-                m2 = {"model": "M2_FIRST_OB", "trigger": "Price tapped first OB",
-                      "probability": 0.80, "ob": first_ob}
-                models.append(m2)
-
-    # M4: Extreme Order Block (the last/most extreme OB)
-    extreme_ob = next((b for b in blocks if b.get("is_extreme") and not b.get("mitigated")), None)
-    if extreme_ob:
-        if market == "crypto" and extreme_ob["direction"] == "bullish":
-            if _has_ltf_bullish_displacement(candles, extreme_ob):
-                m4 = {"model": "M4_EXTREME_OB",
-                      "trigger": "Price at extreme OB + LTF displacement confirmed",
-                      "probability": None, "ob": extreme_ob,
-                      "ltf_confirmed": True}
-                models.append(m4)
-        else:
-            m4 = {"model": "M4_EXTREME_OB", "trigger": "Price at extreme OB",
-                  "probability": None, "ob": extreme_ob}
-            models.append(m4)
-
-    # M5: CHoCH Sweep (CHoCH was swept with a body close)
-    choch_events = [e for e in structure.get("events", []) if e["type"] == "CHoCH"]
-    if choch_events:
-        last_choch = choch_events[-1]
-        if last_choch["direction"] == "up" and last_c["close"] > last_choch["price"]:
-            m5 = {"model": "M5_CHOCH_SWEEP", "trigger": "CHoCH swept with body close",
-                  "probability": 0.90, "choch_price": last_choch["price"]}
-            models.append(m5)
-
+    latest_i = len(candles) - 1
+    sweeps = [e for e in structure.get("events", []) if e["type"] == "IDM_SWEPT"]
+    if idm and idm_swept and sweeps and sweeps[-1]["index"] == latest_i:
+        models.append({"model": "M1_IDM_SWEEP", "trigger": "IDM swept on latest closed candle",
+                       "probability": None, "idm_price": idm["price"]})
+    desired = "bullish" if trend == "up" else "bearish"
+    for flag, name in (("is_first", "M2_FIRST_OB"), ("is_extreme", "M4_EXTREME_OB")):
+        ob = next((b for b in blocks if b.get(flag) and not b.get("mitigated")
+                   and b.get("direction") == desired), None)
+        if not ob or not idm_swept:
+            continue
+        bottom, top = sorted((ob["proximal"], ob["distal"]))
+        touched = last["low"] <= top and last["high"] >= bottom
+        respected = last["close"] >= bottom if desired == "bullish" else last["close"] <= top
+        if touched and respected:
+            confirmed = market != "crypto" or _has_ltf_bullish_displacement(candles, ob)
+            if confirmed:
+                models.append({"model": name, "trigger": "Latest closed candle retests an active block after IDM sweep",
+                               "probability": None, "ob": ob, "ltf_confirmed": market == "crypto"})
+    choch = [e for e in structure.get("events", []) if e["type"] == "CHoCH"]
+    if choch and choch[-1]["index"] == latest_i:
+        models.append({"model": "M5_CHOCH_SWEEP", "trigger": "Latest candle closes through the CHoCH level",
+                       "probability": None, "choch_price": choch[-1]["price"]})
     return models
 
-
 def _has_ltf_bullish_displacement(candles, ob, lookback=5):
-    """Crypto Mode Rule Fix B: after tapping a 15m OB, the 5m closed candles
-    must print a bullish rejection/displacement (close > prev high, or a
-    bullish FVG with body close above the OB's 50% mean threshold)."""
-    recent = candles[-lookback:] if len(candles) >= lookback else candles
-    if len(recent) < 2:
-        return False
-    mt = ob.get("mt", ob.get("proximal", 0))
+    """Require a block tap followed by displacement in the supplied bars.
 
-    # Check 1: any recent closed candle body-closed above the previous high
-    for i in range(1, len(recent)):
-        if recent[i]["close"] > recent[i - 1]["high"] and recent[i]["close"] > recent[i]["open"]:
-            return True
-
-    # Check 2: a bullish FVG in the recent candles (BISI pattern)
-    for i in range(2, len(recent)):
-        if recent[i]["low"] > recent[i - 2]["high"]:
-            if recent[i]["close"] > mt:
+    This validates chronology on the supplied timeframe; it does not fetch
+    an independent lower timeframe. Handles both bullish and bearish blocks.
+    """
+    recent = candles[-lookback:]
+    bottom, top = sorted((ob["proximal"], ob["distal"]))
+    bullish = ob.get("direction") == "bullish"
+    tapped = False
+    for i, c in enumerate(recent):
+        tapped = tapped or c["low"] <= top and c["high"] >= bottom
+        if tapped and i:
+            if bullish and c["close"] > recent[i - 1]["high"] and c["close"] > c["open"]:
                 return True
-
+            if not bullish and c["close"] < recent[i - 1]["low"] and c["close"] < c["open"]:
+                return True
     return False
 
-
 def is_structural_choch_exit(candles, entry_trend="up"):
-    """Crypto Mode Rule Fix C: a bearish CHoCH exit is ONLY valid if a
-    CLOSED candle body-closes below the structural swing low / OB low.
-    Never exit on a 1-minute or 5-minute minor internal dip."""
-    if not candles or len(candles) < 5:
+    """Require the latest closed bar to break a previously confirmed swing."""
+    from trader_india_utils import get_closed_candles
+    closed = get_closed_candles(candles)
+    if len(closed) < 6:
         return False
-
-    # Find the most recent significant swing low (structural, not minor)
-    window = candles[-30:] if len(candles) > 30 else candles
-    swing_lows = []
-    for i in range(2, len(window) - 2):
-        if (window[i]["low"] <= window[i - 1]["low"] and
-                window[i]["low"] <= window[i + 1]["low"] and
-                window[i]["low"] <= window[i - 2]["low"] and
-                window[i]["low"] <= window[i + 2]["low"]):
-            swing_lows.append(window[i]["low"])
-
-    # Fall back to the lowest low of the window if no clear swing lows found
-    if not swing_lows:
-        swing_lows = [min(c["low"] for c in window)]
-
-    # The most recent closed candle must BODY close below the last swing low
-    last_closed = candles[-2] if len(candles) >= 2 else candles[-1]
-    last_swing_low = swing_lows[-1]
-
-    # Body close: the candle's close must be below the swing low (not just a wick)
-    return last_closed["close"] < last_swing_low
-
-
-# ---------------------------------------------------------------- Full Analysis
+    history = closed[:-1][-30:]
+    highs, lows = find_swings(history, min_bars=2)
+    if entry_trend in ("up", "buy", "long"):
+        return bool(lows and closed[-1]["close"] < lows[-1]["price"])
+    if entry_trend in ("down", "sell", "short"):
+        return bool(highs and closed[-1]["close"] > highs[-1]["price"])
+    raise SMCEngineError("entry_trend must be up or down")
 
 def analyze(candles, timestamps=None, market="equity"):
     """Run the full 11-chapter playbook analysis on a list of candle dicts.
@@ -770,23 +676,29 @@ def analyze(candles, timestamps=None, market="equity"):
       - The live (unclosed) price is preserved for SL/TP checks.
 
     Returns the complete SMCChartState."""
+    if market not in ("equity", "crypto"):
+        raise SMCEngineError("market must be equity or crypto")
+    if timestamps is not None:
+        if len(timestamps) != len(candles):
+            raise SMCEngineError("timestamps must match the candle count")
+        candles = [dict(c, timestamp=ts) for c, ts in zip(candles, timestamps)]
+    validate_candles(candles)
+    candles = [dict(c, **{k: float(c[k]) for k in ("open", "high", "low", "close")}) for c in candles]
     if len(candles) < 10:
         raise SMCEngineError("Need at least 10 candles; got %d" % len(candles))
 
-    # Crypto Rule Fix A: strip the unclosed candle for structural analysis
-    live_candle = None
-    if market == "crypto" and candles:
-        live_candle = candles[-1]
+    # Historical arrays without timestamps are treated as completed offline bars.
+    # Timed feeds and explicit completion flags are filtered consistently.
+    live_candle = candles[-1]
+    if all(c.get("timestamp") is not None for c in candles):
         from trader_india_utils import get_closed_candles
-        closed = get_closed_candles(candles)
-        if len(closed) < 10:
-            closed = candles  # fall back if too few closed candles
-        structural_candles = closed
+        structural_candles = get_closed_candles(candles)
     else:
-        structural_candles = candles
-
-    # Merge inside-bar clusters (Ch 3)
-    merged = _merge_inside_bars(structural_candles)
+        structural_candles = [c for c in candles if c.get("is_closed") is not False]
+    if len(structural_candles) < 10:
+        raise SMCEngineError("Need at least 10 closed candles")
+    # Preserving original bars prevents mother-bar closes rewriting past events.
+    merged = structural_candles
 
     # Ch 3: Structure mapping
     structure = map_structure(merged)
@@ -816,10 +728,11 @@ def analyze(candles, timestamps=None, market="equity"):
     # Ch 10: Killzone
     if market == "crypto":
         from trader_india_utils import get_active_crypto_killzone
-        active_kz = get_active_crypto_killzone()
+        stamp = _as_ist(structural_candles[-1].get("timestamp"))
+        active_kz = get_active_crypto_killzone(stamp) if stamp is not None else None
     else:
-        active_kz = get_active_killzone(
-            timestamps[-1] if timestamps else (10, 0))
+        last_stamp = structural_candles[-1].get("timestamp")
+        active_kz = get_active_killzone(last_stamp) if last_stamp is not None else None
 
     # Ch 10: Opening range CBDR (equity only)
     cbdr = compute_opening_range_cbdr(structural_candles) if market == "equity" else None
@@ -834,6 +747,9 @@ def analyze(candles, timestamps=None, market="equity"):
 
     return {
         "candle_count": len(candles),
+        "closed_candle_count": len(structural_candles),
+        "cbdr": cbdr,
+        "limitations": ["Single timeframe rule candidates; M3 and calibrated success rates are unavailable."],
         "market": market,
         "live_price": live_price,
         "structure": {
@@ -861,35 +777,41 @@ def analyze(candles, timestamps=None, market="equity"):
 # ---------------------------------------------------------------- Data Fetching
 
 def fetch_candles(symbol, interval="5m", period="1mo"):
-    """Fetch OHLCV candles from Yahoo Finance for an NSE symbol."""
-    import gzip
-    import urllib.request as _rq
-    yf_sym = to_yf_ticker(symbol)
-    url = ("https://query1.finance.yahoo.com/v8/finance/chart/%s"
-           "?interval=%s&range=%s" % (yf_sym, interval, period))
-    req = _rq.Request(url, headers={
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                      "AppleWebKit/537.36 (KHTML, like Gecko) "
-                      "Chrome/124.0.0.0 Safari/537.36"})
-    raw = _rq.urlopen(req, timeout=30).read().decode()
-    data = json.loads(raw)
-    result = data["chart"]["result"][0]
-    ts = result["timestamp"]
-    q = result["indicators"]["quote"][0]
-    candles = []
-    for i in range(len(ts)):
-        if q["open"][i] is None:
+    """Read validated completed Yahoo bars; never analyze a still-forming bar."""
+    import urllib.request as request
+    from urllib.parse import urlencode, quote
+    from trader_india_utils import get_closed_candles, interval_seconds
+    seconds = interval_seconds(interval)
+    url = "https://query1.finance.yahoo.com/v8/finance/chart/%s?%s" % (quote(to_yf_ticker(symbol), safe=""), urlencode({"interval": interval, "range": period}))
+    req = request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with request.urlopen(req, timeout=30) as response:
+        data = json.load(response)
+    chart = data.get("chart", {})
+    if chart.get("error") or not chart.get("result"):
+        raise SMCEngineError("Yahoo returned no candle data: %s" % chart.get("error"))
+    result = chart["result"][0]
+    timestamps = result.get("timestamp", [])
+    quotes = result.get("indicators", {}).get("quote", [])
+    if not quotes:
+        raise SMCEngineError("Yahoo response has no quotes")
+    q = quotes[0]
+    out = []
+    ist = _dt.timezone(_dt.timedelta(hours=5, minutes=30))
+    for i, value in enumerate(timestamps):
+        values = [q.get(k, [])[i] if i < len(q.get(k, [])) else None for k in ("open", "high", "low", "close")]
+        if any(v is None for v in values):
             continue
-        candles.append({
-            "timestamp": _dt.datetime.fromtimestamp(ts[i], _dt.timezone.utc),
-            "open": q["open"][i], "high": q["high"][i],
-            "low": q["low"][i], "close": q["close"][i],
-            "volume": q.get("volume", [0] * len(ts))[i] or 0,
-        })
-    return candles
+        stamp = _dt.datetime.fromtimestamp(value, ist)
+        bar = dict(zip(("open", "high", "low", "close"), values))
+        bar.update(timestamp=stamp, close_time=stamp + _dt.timedelta(seconds=seconds),
+                   volume=(q.get("volume", [])[i] if i < len(q.get("volume", [])) else 0) or 0)
+        out.append(bar)
+    out = get_closed_candles(out, interval=interval)
+    validate_candles(out)
+    if not out:
+        raise SMCEngineError("No complete valid candles available")
+    return out
 
-
-# ---------------------------------------------------------------- CLI
 
 def render_state(state):
     """Human-readable report from an SMCChartState."""
@@ -940,7 +862,7 @@ def render_state(state):
     lines.append("")
 
     lines.append("3 B's: %s" % json.dumps(state["three_bs"]))
-    lines.append("Killzone: %s" % state["killzone"] or "none active")
+    lines.append("Killzone: %s" % (state["killzone"] or "none active"))
     lines.append("")
 
     if state["entry_models"]:

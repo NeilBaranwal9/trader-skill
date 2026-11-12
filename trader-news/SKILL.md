@@ -1,119 +1,32 @@
 ---
 name: trader-news
-description: >-
-  The News Monitor for India. Watches breaking market news and exchange
-  announcements for the stocks you hold (or are about to copy): Google
-  News India headlines per symbol, Economic Times Markets and
-  Moneycontrol market feeds, and every SEBI Regulation 30 announcement
-  each company must file with NSE the same day (results, dividends,
-  buybacks, board changes, credit ratings, SAST, legal). Shows only what
-  is new since the last check, newest first, flags what touches your
-  positions and why it matters, and never repeats an item. Use when the
-  user says "any news on my stocks", "what is happening with Reliance",
-  "monitor the news", "watch my portfolio", "did anything break",
-  "check the announcements", "morning briefing", or names NSE symbols
-  like RELIANCE, TCS, HDFCBANK, INFY, ICICIBANK.
-argument-hint: "[NSE symbols]"
+description: Read news and NSE corporate announcements for an Indian equity watchlist, tag relevant holdings, and report newly observed items. Use for stock news or announcement checks; ticker mentions alone do not request monitoring.
+metadata:
+  argument-hint: "[NSE symbols]"
 ---
 
-# trader-news
+# Trader news
 
-A position you hold can change in a minute: a results miss, a CEO
-leaving, a SEBI order, a credit downgrade. This skill reads the feeds
-that carry those first for each of your stocks and tells you only what
-is new.
-
-Tool in this folder (standard library Python, no keys):
+Run this folder's `news.py` with Python. Resolve `<skill-dir>` to this directory and keep the working directory at the trading project.
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/news.py" --help
+python "<skill-dir>/news.py" --tickers RELIANCE TCS --hours 24 --json
+python "<skill-dir>/news.py" --all --hours 72 --dry-run
 ```
 
-## What it reads and writes
+## Inputs, sources and state
 
-- Your symbols: `--tickers`, else `trader/portfolio.json` positions,
-  else `trader/targets.json` weights (so it works right after
-  `/trader-copycat`).
-- Headlines: Google News India, one RSS search per symbol
-  (`https://news.google.com/rss/search?q=<SYMBOL>+NSE+stock&hl=en-IN&gl=IN&ceid=IN:en`).
-- Announcements: NSE's corporate announcements feed, which carries what
-  SEBI Regulation 30 of the LODR Regulations makes every listed company
-  tell the exchange the same day: financial results, dividends,
-  buybacks, rights issues, acquisitions, board changes, credit ratings,
-  insider trading and SAST filings. The NSE session warms its cookies
-  automatically.
-- Market-wide feeds, once per check: Economic Times Markets and
-  Moneycontrol, with items tagged when they mention your symbols or
-  company names.
-- Writes `trader/state/news.json`: what has been shown (kept 30 days),
-  so every item appears once.
+Watch symbols come from `--tickers`, then `trader/portfolio.json`, then `trader/targets.json`. Sources are Google News India RSS, NSE corporate announcements, Economic Times Markets and Moneycontrol. Source availability and feed coverage vary; show fetch errors rather than interpreting them as no news.
 
-## The rules
+The NSE feed includes regulatory filings with different event-specific disclosure timelines. Do not describe every item as a same-day Regulation 30 event. Open the underlying filing to establish the applicable date, event and reporting regime.
 
-- **Headlines are leads, not facts.** Before telling the user something
-  happened, open the story or the announcement and read it. Quote the
-  source and link it. Never summarise a paywalled story you could not
-  read: say it is paywalled.
-- **Announcements beat headlines.** If a Regulation 30 filing and a
-  headline disagree, the filing is what the company told the exchange.
-  Items marked `!` carry important categories: Financial Result,
-  Insider Trading / SAST, Credit Rating, Acquisition, Rights Issue,
-  Resignation and more.
-- **Say what it touches.** Every item lists the symbols it touches
-  (the feed it came from plus any of your symbols or company names it
-  mentions) and tags (earnings, analyst, legal, deal, capital, people,
-  risk).
-- **No predictions.** Report what was published. Never say what the
-  stock will do next.
+`trader/state/news.json` remembers items actually shown for 30 days. `--all` shows seen items; `--dry-run` preserves state; `--no-announcements` restricts the check to headlines. A new check is one run. Ongoing monitoring or scheduling requires the user's request and the host's available scheduling mechanism.
 
-## Steps
+## Accuracy and presentation
 
-1. Run the check:
+- Read the original story or filing before asserting an event. Headlines are leads; do not invent details behind an inaccessible/paywalled source.
+- Preserve source timestamps and zones. A date-only announcement is explicitly marked `time unknown`; it is not assigned a fabricated publication time. Date-only items from the first calendar day of an hourly window can be included with that uncertainty.
+- Distinct announcements sharing a generic title, such as Financial Result, remain distinct unless their IDs or links match. RSS IDs use full source identifiers.
+- Show what touches the holdings, category/tags, date precision, source and link. Prefer exchange filings for what the company disclosed, and explain discrepancies with news reporting.
 
-   ```bash
-   python3 "${CLAUDE_SKILL_DIR}/news.py"
-   python3 "${CLAUDE_SKILL_DIR}/news.py" --tickers RELIANCE TCS HDFCBANK --hours 24
-   ```
-
-   Exit code 1 means nothing new. `--all` shows items already seen,
-   `--no-announcements` runs headlines only, `--json` gives everything
-   machine-readable, `--dry-run` leaves the state alone.
-2. Read the items that matter: every `!` announcement, every item tagged
-   earnings, legal or risk, and anything touching the biggest positions
-   first.
-3. Write a short brief: per symbol, what happened, the source and link,
-   and one line on why it matters to this portfolio (its weight, from
-   `trader/targets.json` or `trader/portfolio.json`).
-4. If a story might change the plan (a credit downgrade, a delisting
-   notice), say so and suggest `/trader-analyst` for the numbers or
-   `/trader-risk` to recheck pending orders. Never act on a headline
-   alone.
-
-To run it on a schedule, use `/loop 30m /trader-news` during market
-hours or a scheduled task each morning.
-
-## Example (from the bundled demo data)
-
-On RELIANCE and TCS, the 24-hour brief shows the NSE "Financial Result"
-announcement for RELIANCE flagged `!` and tagged earnings, the ET
-Markets wrap that names Reliance Industries rallying ahead of Q2
-results, the Moneycontrol piece on TCS's European order win, and
-Google News headlines for both. Brief: "RELIANCE (your biggest
-position, 34.1%): board approved the September-quarter results today
-(the exchange filing, marked important); TCS (23.97%): a multi-year
-European deal win is the positive of the day. Nothing else touched your
-five." When a symbol has no news, say so rather than padding the brief.
-
-## What it never does
-
-- Never invents or embellishes a story, a quote or a number.
-- Never trades on news, and never tells the user to buy or sell because
-  of a headline.
-- Never hammers a server: one request per feed per symbol, a pause
-  between calls.
-
-## Safety
-
-Education and tooling, not financial advice. This skill only reads and
-reports. Nothing places an order except `/trader-broker`, after
-`/trader-risk` passes and the user types an explicit yes for that order.
+Exit 1 means no newly shown items; exit 2 means invalid input or an unrecoverable read error. Per-source failures appear in notes. A news item alone does not justify an order or predict a price move.
